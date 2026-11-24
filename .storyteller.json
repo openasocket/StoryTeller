@@ -1,0 +1,58 @@
+{
+  "shared": true,
+  "persona": "nate",
+  "themePosture": "dual-adaptive",
+  "enclave": "commercial",
+  "teamSlug": "default",
+  "positioningThesis": "Proof-backed launch storytelling that maps every marketing claim to shipped code and wires every channel to conversion attribution",
+  "icpSegments": [
+    {
+      "id": "ICP-01",
+      "segment": "Technical founders and developer-tool leads shipping AI-native software",
+      "acutePain": "Shipping strong engineering products into silence with feature-soup copy and untracked launch spend",
+      "displacedAlternative": "Build-it-and-they-will-come release notes and ad-hoc boost campaigns",
+      "secondsToClarity": 5
+    }
+  ],
+  "claimsRegistry": [
+    {
+      "id": "CLM-01",
+      "claim": "Locked 3-gate StoryTeller persona contract (Differentiated, Proof-Backed, Attribution-Wired), 13-persona Crew protocol, and unified 3-tier memory specification",
+      "shippedEvidence": "AGENTS.md + CREW_PROTOCOL.md",
+      "verified": true,
+      "verifiedBy": "storyteller"
+    }
+  ],
+  "seoAeoClusters": [
+    {
+      "cluster": "proof-backed developer marketing",
+      "intent": "commercial",
+      "primarySurface": "README.md",
+      "status": "active"
+    }
+  ],
+  "campaigns": [
+    {
+      "id": "CMP-01",
+      "title": "StoryTeller v0.1 Launch Narrative and Funnel",
+      "icpId": "ICP-01",
+      "wedge": "Every headline backed by shipped proof and every launch dollar wired to attribution",
+      "channels": [
+        "organic-docs",
+        "seo-aeo",
+        "social-cloutchaser"
+      ],
+      "paidSpendUsd": 0,
+      "attribution": {
+        "utmCampaign": "storyteller_v01_launch",
+        "primaryEvent": "install_all_completed",
+        "owner": "measureup",
+        "wired": true
+      },
+      "claimIds": [
+        "CLM-01"
+      ],
+      "status": "planned"
+    }
+  ]
+}

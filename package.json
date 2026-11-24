@@ -1,0 +1,21 @@
+{
+  "name": "storyteller",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Strategic marketing, differentiated positioning, proof-backed narratives, and attribution-wired launch funnels for the Crew Universe Growth Squad.",
+  "license": "AGPL-3.0-only",
+  "repository": "https://github.com/openasocket/StoryTeller",
+  "engines": {
+    "node": ">=18"
+  },
+  "pi": "./pi-extension/index.js",
+  "bin": {
+    "storyteller-sync": "./scripts/install-all.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "sync": "node scripts/install-all.js",
+    "install:all": "node scripts/install-all.js",
+    "build:assets": "node scripts/build-assets.mjs"
+  }
+}
