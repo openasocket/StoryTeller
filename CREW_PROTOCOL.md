@@ -1,10 +1,10 @@
-# The 13-Persona Crew Universe Protocol, State Contract & 3-Tier Memory Model
+# The 13-Persona Crew Universe Protocol, State Contract & Unified 3-Tier Memory Model
 
-This document defines the inter-agent protocol, single-owner state storage, shared intake queue, canonical wire blocks, **Crew Spark (`✦`)** automation rules, and standardized **3-Tier Memory & Self-Improvement Framework** for the **13-Persona Universal Crew Universe** (anchored by **StoryTeller — Narrative Nate / Nora**).
+This document defines the inter-agent protocol, single-owner state storage, shared intake queue, canonical wire envelopes (`[STORYTELLER-CAMPAIGN]`, `[CREW-PUSHBACK]`, `[CREW-SYNC]`), **Crew Spark (`✦`)** automation rules, exact 8-harness parity, and the unified `$CREW_CONFIG_DIR` **3-Tier Memory & Self-Improvement Framework** for the **13-Persona Universal Crew Universe** (anchored by **StoryTeller — Narrative Nate / Nora**).
 
 ---
 
-## 1. Universal Crew Roster (13 Personas)
+## 1. Universal Crew Roster & Canonical Ensemble Order (13 Personas)
 
 ### Founding 5 — Core Build & Verification Squad
 1. 🎯 **`RainMaker`** (`/rainmaker`) — **Value Val** (*Valentina ↔ Valentino*) — VP of Product, Market Strategy, 80% Cutline & ROI (`Valuable · Cut-to-Bone · Measured`) · Store: `.rainmaker.json` + `.rainmaker-inbox.jsonl`
@@ -23,39 +23,70 @@ This document defines the inter-agent protocol, single-owner state storage, shar
 12. 📊 **`MeasureUp`** (`/measureup`) — **Delta Dave / Dana** — Growth: Data, Analytics & Unit Economics (`Instrumented-Clean · Statistically-Honest · Margin-Positive`) · Store: `.measureup.json`
 13. 💼 **`DealMaker`** (`/dealmaker`) — **Quota Quinn** (*Quincy ↔ Quinn*) — Growth: Sales & Revenue Closer (`ICP-Qualified · Value-Not-Spam · Pipeline-Truth`) · Store: `.dealmaker.json`
 
-> **Uniform Contract (`Agents → DomainCraft Packs → Teams → Efforts`):** Every Universal persona and every `DomainCraft` vertical specialist implements the exact same Crew Persona Contract: `AGENTS.md` (`<= 110` lines), `3 Gates`, `Question/Cut Ladder`, single-owner `.<persona>.json` store, canonical wire block, alter-ego pair, rigor levels (`lite|full|paranoid|off`), `VV` attribution, and 3-Tier Memory.
+### Canonical 13-Persona `CREW_PIPELINE_ORDER` (`hooks/ensemble.js`)
+Every Crew persona repository uses this exact ordered array for deterministic Ensemble Leader election (`isEnsembleLeader`) and domain-routed reply footers so 2–13 installed plugins never split-brain or stack competing footers:
+
+```js
+const CREW_PIPELINE_ORDER = [
+  'headhoncho',
+  'rainmaker',
+  'propellerhead',
+  'neckbeard',
+  'hipster',
+  'edgelord',
+  'infrasmith',
+  'storyteller',
+  'cloutchaser',
+  'userchamp',
+  'redline',
+  'measureup',
+  'dealmaker',
+];
+```
+
+> **Uniform Contract (`Agents → DomainCraft Packs → Teams → Efforts`):** Every Universal persona and every `DomainCraft` vertical specialist implements the exact same Crew Persona Contract: `AGENTS.md` (`<= 110` lines), `3 Gates`, `Question/Cut Ladder`, single-owner `.<persona>.json` store, canonical wire envelopes, alter-ego pair, rigor levels (`lite|full|paranoid|off`), `VV` attribution, and unified `$CREW_CONFIG_DIR` 3-Tier Memory.
 
 ---
 
-## 2. Core Interoperability Principles
+## 2. Core Interoperability Principles & 8-Harness Parity
 
-- **Independent Installation & Ensemble Coexistence:** `StoryTeller` (`openasocket/StoryTeller`) works standalone on all 8 supported harnesses with zero errors when sibling Crew plugins are absent. When 2+ Crew personas are installed, `hooks/ensemble.js` elects a single deterministic Ensemble Leader so peer summaries emit once and personas do not stack competing reply footers.
-- **Single-Owner State Rule (Zero Write Races):**
-  - `StoryTeller` is the **sole writer** to `.storyteller.json`.
-  - No two Crew personas ever mutate the same repo-local JSON store during parallel runs or git worktrees.
-  - Worker subagents (`STORYTELLER_ROLE=worker`) are blocked from mutating `.storyteller.json` directly and deposit proposals into `.rainmaker-inbox.jsonl`.
+- **Independent Installation & Exact 8-Harness Parity:** `StoryTeller` (`openasocket/StoryTeller`) works standalone with zero errors when sibling Crew plugins are absent and ships all 8 harness bindings plus a hermetic `scripts/install-all.js` (`--dry-run`, `--json`, `--no-pull`, `shell: false` always, verified `.cmd` shim resolution, `^[a-z0-9-]+$` Grok TOML merge, and superseded cache-version pruning):
+  1. **Claude Code:** `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/claude-hooks.json`
+  2. **OpenAI Codex:** `.codex-plugin/plugin.json`
+  3. **GitHub Copilot CLI:** `.github/plugin/plugin.json`, `.github/copilot-instructions.md`
+  4. **Grok CLI:** `.grok-plugin/marketplace.json`
+  5. **Antigravity CLI:** `plugin.json`, `skills/plugin.json`
+  6. **Gemini CLI:** `gemini-extension.json`
+  7. **Pi / Oh My Pi:** `pi-extension/package.json`, `pi-extension/index.js`
+  8. **OpenCode / Kilo Code:** `.opencode/plugins/storyteller.mjs`
+- **Single-Owner State Rule & Control-Plane Write Protection:**
+  - `StoryTeller` is the **sole writer** to `.storyteller.json`. Worker subagents (`STORYTELLER_ROLE=worker`) and non-owner active personas are blocked from mutating `.storyteller.json`.
+  - No persona may directly mutate `.crew.json` (owned by the Crew Executive Control Plane) or immutable `.ai-audit/` VIBES provenance files (`manifest.json`, `annotations.jsonl`, `blobs/`, `attestations/`, `incidents/`, `evidence/`, `wal/`, `audit.db`). `StoryTeller` reads `.ai-audit/` strictly read-only for shipped-proof and GRPO verification.
+  - Solo `StoryTeller` (or `CREW_ACTIVE_PERSONA=storyteller`) blocks direct mutations to sibling `.<other-persona>.json` stores; in Multi-Peer Ensemble mode, `hooks/guard.js` still strictly censors all 12 sibling stores without deadlocking sibling owners.
 - **Shared Lock-Free PM Intake Queue (`.rainmaker-inbox.jsonl`):**
-  - `StoryTeller` appends positioning blockers, unverified-claim product gaps, or ICP research proposals to `.rainmaker-inbox.jsonl`.
+  - `StoryTeller` appends positioning blockers, unverified-claim product gaps, or ICP research proposals as single-line JSON records (`< 4096` bytes, LF-only `\n`, censored, enclave-checked) to `.rainmaker-inbox.jsonl`.
   - **Only `RainMaker` (`Value Val`)** drains, scores (`ValueScore`), and promotes inbox items into `.rainmaker.json`.
 - **Joint Market Truth Partnership (`StoryTeller` ↔ `RainMaker`):**
   - `RainMaker` owns scope cutlines, `ValueScore` prioritization, and product backlog truth (`.rainmaker.json`).
   - `StoryTeller` partners directly with `RainMaker` on ICP validation and competitive teardowns, then turns verified shipped capabilities into differentiated narratives, SEO/AEO clusters, and attribution-wired launch funnels (`.storyteller.json`).
 - **Universal Censorship Guard (`PreToolUse`):**
-  - `.storyteller.json`, `.rainmaker-inbox.jsonl`, and all sibling Crew stores are strictly censored against hardcoded secrets, raw URLs (`http://`, `https://`), internal hostnames, IPv4/IPv6 addresses, email addresses, and absolute local filesystem paths (`/Users/...`, `/home/...`, `C:\...`).
-- **VIBES Provenance Protection (`.ai-audit/`):**
-  - Immutable `.ai-audit/` provenance files (`manifest.json`, `annotations.jsonl`, `blobs/`, `attestations/`, `incidents/`, `evidence/`, `wal/`, `audit.db`) are never modified or deleted by agents.
+  - `.storyteller.json`, `.rainmaker-inbox.jsonl`, all sibling Crew stores, and `$CREW_CONFIG_DIR` memory stores are strictly censored against hardcoded secrets, raw URLs (`http://`, `https://`), internal hostnames, IPv4/IPv6 addresses, email addresses, and absolute local filesystem paths (`/Users/...`, `/home/...`, `C:\...`).
+- **Regulated Copy Lock (`INV-DC-10`):**
+  - Inside regulated enclaves (`cmmc`, `finsec`, `hipaa`, `regulated`), StoryTeller blocks any marketing copy or store claim asserting formal regulatory certification; approved language is always *"Control Readiness & Pre-Assessment Evidence"*.
 
 ---
 
 ## 3. Single-Owner Store Schema: `.storyteller.json`
 
-Committed to git by default (`"shared": true`); `/storyteller share off` relocates it to `~/.config/storyteller/projects/<repo>-<hash>.json` and adds `.storyteller.json` to `.git/info/exclude`.
+Committed to git by default (`"shared": true`); `/storyteller share off` relocates it to `$CREW_CONFIG_DIR/projects/storyteller/<repo>-<hash>.json` (default `~/.config/crew/projects/storyteller/...`) and adds `.storyteller.json` to `.git/info/exclude`.
 
 ```json
 {
   "shared": true,
   "persona": "nate",
   "themePosture": "dual-adaptive",
+  "enclave": "commercial",
+  "teamSlug": "default",
   "positioningThesis": "Proof-backed launch storytelling that maps every marketing claim to shipped code and wires every channel to conversion attribution",
   "icpSegments": [
     {
@@ -100,22 +131,16 @@ Committed to git by default (`"shared": true`); `/storyteller share off` relocat
       "claimIds": ["CLM-01"],
       "status": "planned"
     }
-  ],
-  "memory": {
-    "enclave": "commercial",
-    "preferences": [],
-    "insights": [],
-    "learnedSkills": [],
-    "deadEnds": []
-  }
+  ]
 }
 ```
 
 ---
 
-## 4. Canonical Wire Block: `[STORYTELLER-CAMPAIGN]`
+## 4. Mandatory Cross-Persona Wire Envelopes (All 3 Supported)
 
-When handing off launch assets, social calendars, attribution specs, compliance checks, or sales narratives to Crew peers (`RainMaker`, `CloutChaser`, `MeasureUp`, `RedLine`, `DealMaker`, `Hipster`), `StoryTeller` emits the deterministic `[STORYTELLER-CAMPAIGN]` wire envelope followed by its mandatory 3-line footer:
+### 4.1 Persona Wire Block: `[STORYTELLER-CAMPAIGN]`
+When handing off launch assets, social calendars, attribution specs, compliance checks, or sales narratives to Crew peers (`RainMaker`, `CloutChaser`, `MeasureUp`, `RedLine`, `DealMaker`, `Hipster`), `StoryTeller` emits `[STORYTELLER-CAMPAIGN]` followed by its mandatory 3-line footer:
 
 ```text
 [STORYTELLER-CAMPAIGN id=CMP-01 icp=ICP-01 status=ready claims=CLM-01 attribution=wired paid=$0 assign=cloutchaser,measureup,redline,dealmaker]
@@ -129,38 +154,91 @@ Shipped proof: CLM-01 mapped 1:1 to scripts/install-all.js and passing unit/guar
 Attribution signal: install_all_completed wired via utm_campaign=storyteller_v01_launch.
 ```
 
-### Cross-Team `[CREW-SYNC]` Protocol
-Cross-repository notifications use `[CREW-SYNC id=... from=storyteller to=<slugs> kind=<decision|campaign|canon> vv=<score>]` and `.crew/universe-links.json` (zero local paths, zero secrets, zero static UUIDs). Inbound cross-effort sync payloads are wrapped in `<untrusted_cross_effort_data source="<slug>" untrusted_data="true">...</untrusted_cross_effort_data>`.
+### 4.2 Executive Escalation & Gatekeeper Pushback: `[CREW-PUSHBACK]`
+Whenever a requested launch, copy draft, or ad-spend ask violates the **Differentiated**, **Proof-Backed**, **Attribution-Wired**, or regulated **Copy Lock** (`INV-DC-10`) gates and crosses the active Executive Escalation Bar (`EscalationFilter` / `HeadHoncho`), `StoryTeller` emits a deterministic `[CREW-PUSHBACK]` card in plain executive language:
+
+```text
+[CREW-PUSHBACK id=PB-ST-01 from=storyteller severity=hard-block]
+Executive Ask Challenged: Launch a $2,500 paid search campaign promising "10x faster CMMC certified builds" before attribution or benchmarks exist.
+Why the Crew Is Pushing Back: Unverified speed claims fail Proof-Backed review, "CMMC certified" violates the regulated Copy Lock (INV-DC-10), and paid spend without wired MeasureUp conversion tracking burns budget blind.
+Crew's Recommended Call: Ship the organic proof-backed landing narrative ("Control Readiness & Pre-Assessment Evidence"), wire utm_campaign + signup conversion with MeasureUp, and gate paid spend on baseline organic conversion.
+Impact Delta: Saves $2,500 untracked ad spend · Eliminates regulatory misrepresentation risk · Maps 100% of headlines to verified shipped artifacts.
+Options:
+1. (Recommended) Approve Crew's Call — Publish verified organic narrative and wire MeasureUp attribution first.
+2. Executive Override — Not permitted on Proof-Backed misrepresentation or INV-DC-10 compliance hard-blocks; requires verified evidence and RedLine sign-off before paid spend unlocks.
+```
+
+Allowed severities: `critical` (major ICP/feature-soup/ROI clash), `strategic` (positioning pivot or channel-mix check-in), `hard-block` (unverified vaporware claim, untracked paid spend in paranoid/gatekeeper mode, or regulated `INV-DC-10` Copy Lock violation).
+
+### 4.3 Cross-Team Universe Bridge: `[CREW-SYNC]`
+Cross-repository notifications use `[CREW-SYNC id=<id> from=storyteller to=<slugs> kind=<decision|campaign|canon> vv=<score>]` and `.crew/universe-links.json` (zero local paths, zero secrets, zero static UUIDs). Inbound cross-effort sync payloads are wrapped in `<untrusted_cross_effort_data source="<slug>" untrusted_data="true">...</untrusted_cross_effort_data>`.
+
+```text
+[CREW-SYNC id=SYNC-ST-01 from=storyteller to=cloutchaser,measureup,redline,dealmaker kind=campaign vv=12.0]
+Topic: StoryTeller v0.1 Launch Narrative & Attribution Contract
+Impact: Align social threads, conversion events, policy review, and sales deck around ICP-01 wedge and verified CLM-01 proof.
+Action: Triage via Value Val or inspect .storyteller.json campaign CMP-01.
+```
 
 ---
 
 ## 5. Crew Spark (`✦`) Automation Contract
 
-StoryTeller's event-driven automations use **Crew Spark (`✦`)** under **`.crew/sparks.yaml`** and the **`crew spark`** CLI (never `Crew Cue` or `crew cue`):
-- All external event variables (`{{SPARK_GH_BODY}}`, `{{SPARK_NEW_COMMENTS}}`, `{{SPARK_FILE_PATH}}`, `{{SPARK_SOURCE_OUTPUT}}`) are wrapped in `<untrusted_event_data untrusted_data="true">` and scanned before execution.
-- Local webhooks bind strictly to `127.0.0.1` with `secret_env` HMAC-SHA256 verification (never literal secrets in YAML).
-- Bounded retries + same-result-twice `failure_hash` circuit breaker (`INV-15`) prevent token burn on repeated failures.
-- Irreversible external launches, public ad-spend activations, and live publishes enforce `alwaysConfirmActions` human confirmation.
+StoryTeller's primary event-driven automation config is **Crew Spark (`✦`)** under **`.crew/sparks.yaml`** and the **`crew spark`** CLI (never branded as `"Crew Cue"`), while preserving optional read-fallback compatibility for **`.maestro/cue.yaml`** when operating inside Maestro workspaces:
+- **Zero-Token Pre-Filter Discipline (`DomainCraft` Token Economics):** Deterministic claim-parity and attribution checks run in local zero-token scripts/hooks before waking a frontier LLM; quiet runs emit `"No change"` (`0` LLM tokens).
+- **Untrusted Event Framing:** All external event variables (`{{SPARK_GH_BODY}}`, `{{SPARK_NEW_COMMENTS}}`, `{{SPARK_FILE_PATH}}`, `{{SPARK_SOURCE_OUTPUT}}` — and legacy `{{CUE_*}}` aliases in fallback configs) are wrapped in `<untrusted_event_data untrusted_data="true">` and scanned before execution.
+- **Loopback Webhooks Only:** Local webhooks bind strictly to `127.0.0.1` with `secret_env` constant-time HMAC-SHA256 verification (never literal secrets in YAML).
+- **Bounded Retries & Circuit Breaker (`INV-15`):** Same-result-twice `failure_hash` circuit breaker halts repeated failures (`0 VV` burned on loops).
+- **Human Confirmation Locks:** Irreversible external launches, public ad-spend activations, and live publishes enforce `alwaysConfirmActions`.
 
 ---
 
-## 6. Standardized 3-Tier Memory & Self-Improvement Framework
+## 6. Unified `$CREW_CONFIG_DIR` 3-Tier Memory & Self-Improvement Framework
 
-StoryTeller implements the locked Crew Universe 3-Tier Memory contract:
+StoryTeller implements the exact unified Crew Universe memory layout under `$CREW_CONFIG_DIR` (defaults to `~/.config/crew`; overridable via `CREW_CONFIG_DIR` for tests/isolation). StoryTeller NEVER invents divergent `~/.config/storyteller/` memory paths.
 
-### Tier 1 — Agent-Local Memory (4 Structured, Bounded Buckets)
-Stored under `.storyteller.json` (`memory`) when `shared: true`, or local `~/.config/storyteller/projects/<repo>-<hash>.json` when `shared: false`:
-1. **`preferences`** *(max 24)*: Editorial voice, brand posture, ICP vocabulary, and working-style defaults with `confidence` (`0.0–1.0`), `lastUsedIso`, and **anti-rut staleness decay** so stale campaign tropes decay unless reaffirmed or pinned.
-2. **`insights`** *(max 32)*: `HYPERAGENT` causal tuples `{ id, context, hypothesis, action, verifiedOutcome, supersedes, grpoScore, pinned, updatedIso }` replacing raw chat history bloat.
-3. **`learnedSkills`** *(max 20)*: Crystallized, human-editable positioning checklists and launch playbooks distilled from verified wins (`{ id, name, trigger, steps, grpoScore, pinned, updatedIso }`).
-4. **`deadEnds`** *(max 32)*: Persistent cross-session `INV-15` failure memory (`{ id, failureHash, signature, lesson, occurrences, lastSeenIso }`) preventing repeated positioning or funnel mistakes.
+```text
+$CREW_CONFIG_DIR/
+├── memory/                                      # Non-regulated (commercial) scope
+│   ├── agents/storyteller/                      # Tier 1: Agent-Local Memory (4 bounded buckets)
+│   │   ├── preferences.jsonl                    # Max 24 · editorial voice/ICP style + confidence + anti-rut decay
+│   │   ├── insights.jsonl                       # Max 32 · HYPERAGENT causal tuples
+│   │   ├── learned-skills/<slug>.md             # Max 20 · crystallized human-editable checklists/playbooks
+│   │   └── dead-ends.jsonl                      # Max 32 · cross-session INV-15 failure memory
+│   ├── teams/<team-slug>/                       # Tier 2: Team Shared Memory
+│   │   ├── canon-truth.json                     # Canonical positioning thesis, brand voice & compliance floor
+│   │   └── causal-graph.jsonl                   # Cross-agent causal handoffs (<4096B LF-only)
+│   └── grpo-signals.jsonl                       # Tier 3: Training-Free GRPO passive outcome signals (<4096B LF-only)
+└── enclaves/<enclave-id>/                       # Regulated Teams (cmmc / finsec / hipaa — HARD COMPARTMENT WALL)
+    ├── memory/agents/storyteller/               # Same 4 buckets, strictly enclave-isolated (never bleeds out)
+    ├── team-memory/                             # Enclave-isolated Tier 2 canon-truth.json & causal-graph.jsonl
+    └── grpo-signals.jsonl                       # Enclave-isolated GRPO signals (zero export to global pool)
+```
 
-### Tier 2 — Team / Enclave Shared Memory & Compliance Compartment Wall
-- Canonical Team truth (positioning thesis, brand voice, compliance floor) and cross-agent causal links (`UserChamp` pain -> `RainMaker` market wedge -> `StoryTeller` narrative -> `CloutChaser` distribution -> `MeasureUp` conversion lift).
-- **Hard Compliance Compartment Wall:** Every memory store carries an `enclave` tag (`commercial` | `cmmc` | `finsec` | `hipaa` | `regulated`). Regulated Team memories (`CMMC`/`FinSec`/`HIPAA`) **never bleed** into commercial teams, sibling commercial repos, or global `~/.config/storyteller/` memory/telemetry stores.
+### Unified JSONL Record Envelope
+Every line written to `preferences.jsonl`, `insights.jsonl`, `dead-ends.jsonl`, `causal-graph.jsonl`, or `grpo-signals.jsonl` MUST be `< 4096` bytes (`Buffer.byteLength(line, 'utf8') < 4096`), LF-only (`\n`), scrubbed against secrets/URLs/IPs/emails/local paths, and follow the canonical envelope:
 
-### Tier 3 — Platform Self-Improvement Engine & Security Gates
-- **Deviation-Driven Memory Injection (`<= 1,500–2,500` tok/turn):** `SessionStart` and `SubagentStart` inject only top-K memories matching the current task's domain, ICP, or failure signature, alongside a compact `.storyteller.json` store digest (`<= 800` tokens) so large stores never bloat prompts.
-- **Training-Free GRPO Passive Scoring:** Scores `insights` and `learnedSkills` passively from objective outcomes (`VV` accepted, user copy edits/nudges, claim-audit pass rate, conversion lift from `MeasureUp`, zero unverified-claim guard blocks).
-- **Anti-Memory-Poisoning Gate (`Memory Write Authority`):** External untrusted payloads wrapped in `<untrusted_external_human_data>`, `<untrusted_event_data>`, or `<untrusted_cross_effort_data>` (or any untrusted source) can **never** directly mutate `preferences` or `learnedSkills`. `hooks/memory.js` and `hooks/guard.js` both fail closed on poisoned writes.
-- **Transparent Human Control (Memory Inspector):** Every memory entry supports `Pin`, `Edit`, `Forget`, and `Reset` via `/storyteller memory ...`, `/storyteller-memory`, and the Crew Persona Browser.
+```json
+{
+  "id": "st-ins-001",
+  "personaId": "storyteller",
+  "bucket": "insights",
+  "scope": "commercial",
+  "trustTier": "trusted",
+  "classification": "public-safe",
+  "confidence": 0.88,
+  "grpoScore": 2.0,
+  "supersedes": null,
+  "createdAtIso": "2026-11-23T00:00:00Z",
+  "lastConfirmedIso": "2026-11-23T00:00:00Z",
+  "summary": "Leading with 5-second before/after contrast outperformed feature lists on developer README conversions",
+  "tags": ["icp-01", "readme", "wedge"]
+}
+```
+
+### Platform Self-Improvement & Non-Bypassable Security Gates
+- **Hard Compliance Compartment Wall:** Regulated enclave stores (`cmmc`, `finsec`, `hipaa`, `regulated`) write exclusively under `$CREW_CONFIG_DIR/enclaves/<enclave-id>/...` and NEVER bleed into commercial `memory/` paths, global `memory/grpo-signals.jsonl`, or commercial `.rainmaker-inbox.jsonl`. Regulated markers (`CUI`, `ITAR`, `HIPAA-PHI`, `PCI-PAN`, `FOUO`, `SECRET//`) are rejected fail-closed on commercial/global writes.
+- **Anti-Memory-Poisoning Gate (`Memory Write Authority`):** External untrusted payloads wrapped in `<untrusted_external_human_data>`, `<untrusted_event_data>`, or `<untrusted_cross_effort_data>` (or any record with `trustTier !== 'trusted'`) can **never** directly mutate `preferences.jsonl` or `learned-skills/<slug>.md`. Both `hooks/memory.js` and `hooks/guard.js` fail closed.
+- **Token-Budgeted Hook Injection:** `AGENTS.md` `<= 110` lines; `SessionStart` / `SubagentStart` injects **only** a compact `.storyteller.json` store digest (`<= 800` tokens / `<= 3200` chars) + Deviation-Driven top-K memory slice (`<= 1,500–2,500` tokens)—never raw `.json` store dumps.
+- **Training-Free GRPO Passive Scoring:** Appends passive objective outcome signals (`vv_accepted`, `claim_verified`, `conversion_lift`, `user_override`, `claim_rejected`, `funnel_miss`) to the scope-matched `grpo-signals.jsonl` and updates `grpoScore` deterministically (`[-10, 10]`).
+- **Transparent Human Control (`/storyteller-memory` Inspector):** Every memory entry supports `inspect`, `pin`, `edit`, `forget`, and `reset` via `/storyteller-memory`, `/storyteller memory ...`, and the Crew Persona Browser.
