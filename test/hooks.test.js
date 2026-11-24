@@ -262,14 +262,15 @@ test('hooks/guard.js enforces single-owner .storyteller.json, sibling 12-store i
     assert.ok(blocked, `Solo StoryTeller must block write to sibling store ${siblingFile}`);
   }
 
-  // Ensemble mode allows clean sibling store writes (no deadlock) while strictly censoring ALL 12 sibling stores
+  // Ensemble mode still blocks clean sibling store Write/Edit/Bash mutations unless CREW_ACTIVE_PERSONA
+  // explicitly identifies that store's owning persona, and strictly censors all 12 sibling stores
   const homeEnsemble = makeTempDir(t, 'st-ens-sib-');
   fs.mkdirSync(path.join(homeEnsemble, '.claude', 'plugins', 'marketplaces', 'rainmaker'), { recursive: true });
   fs.mkdirSync(path.join(homeEnsemble, '.claude', 'plugins', 'marketplaces', 'storyteller'), { recursive: true });
   const envEnsemble = makeIsolatedEnv(homeEnsemble);
 
-  for (const siblingFile of all12Siblings) {
-    assert.equal(
+  for (const [ownerId, siblingFile] of Object.entries(ledger.CREW_PEER_FILES)) {
+    assert.ok(
       guard.check(
         'Write',
         { file_path: siblingFile, content: JSON.stringify({ status: 'clean-sibling-update' }) },
@@ -277,18 +278,50 @@ test('hooks/guard.js enforces single-owner .storyteller.json, sibling 12-store i
         envEnsemble,
         workDir
       ),
+      `Ensemble mode without owner CREW_ACTIVE_PERSONA must block clean Write to ${siblingFile}`
+    );
+    assert.ok(
+      guard.check(
+        'Edit',
+        { file_path: siblingFile, old_string: '{}', new_string: '{"status":"clean"}' },
+        'full',
+        envEnsemble,
+        workDir
+      ),
+      `Ensemble mode without owner CREW_ACTIVE_PERSONA must block clean Edit to ${siblingFile}`
+    );
+    assert.ok(
+      guard.check(
+        'Bash',
+        { command: `echo '{"status":"clean"}' > ${siblingFile}` },
+        'full',
+        envEnsemble,
+        workDir
+      ),
+      `Ensemble mode without owner CREW_ACTIVE_PERSONA must block Bash redirect to ${siblingFile}`
+    );
+
+    const envOwner = Object.assign({}, envEnsemble, { CREW_ACTIVE_PERSONA: ownerId });
+    assert.equal(
+      guard.check(
+        'Write',
+        { file_path: siblingFile, content: JSON.stringify({ status: 'clean-owner-update' }) },
+        'full',
+        envOwner,
+        workDir
+      ),
       null,
-      `Ensemble mode should allow clean sibling write to ${siblingFile}`
+      `Explicit owner CREW_ACTIVE_PERSONA=${ownerId} should allow clean write to ${siblingFile}`
     );
     assert.ok(
       guard.check(
         'Write',
         { file_path: siblingFile, content: JSON.stringify({ leak: 'https://internal.example.com/secret' }) },
         'full',
-        envEnsemble,
+        envOwner,
         workDir
       ),
-      `Ensemble mode must censor URL leak in sibling store ${siblingFile}`
+      `Owner write must still censor URL leak in sibling store ${siblingFile}`
     );
   }
 
@@ -1056,4 +1089,283 @@ test('hooks/session-start.js empty-workspace output stays strictly <= 1,100 esti
   const ctx = parsed.hookSpecificOutput.additionalContext;
   assert.ok(ctx.includes('STORYTELLER MODE ACTIVE'));
   assert.ok(Buffer.byteLength(ctx, 'utf8') / 4 <= 1100, 'additionalContext must stay <= 1,100 estimated tokens');
+});
+
+// ---------------------------------------------------------------------------
+// 5. §4.5 Dynamic Self-Describing Registry, Anti-Hijack Invariants & Dynamic Sibling Guard
+// ---------------------------------------------------------------------------
+
+test('hooks/ensemble.js §4.5 dynamic registry discovers 14th+ personas, clamps non-core priorities to 200, sorts (priority ASC, id ASC), and rejects all anti-hijack vectors', (t) => {
+  const home = makeTempDir(t, 'st-reg-home-');
+  const repo = makeTempDir(t, 'st-reg-repo-');
+  const env = makeIsolatedEnv(home);
+  const personasDir = path.join(env.CREW_CONFIG_DIR, 'registry', 'personas');
+  fs.mkdirSync(personasDir, { recursive: true });
+
+  // 1. Legitimate 14th persona: cmmc-auditor (domaincraft, priority 210)
+  fs.writeFileSync(
+    path.join(personasDir, 'cmmc-auditor.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'cmmc-auditor',
+      handle: 'CMMC-Auditor',
+      version: '0.1.0',
+      kind: 'domaincraft',
+      squad: 'compliance',
+      pipelinePriority: 210,
+      storeFile: '.cmmc-auditor.json',
+    }),
+    'utf8'
+  );
+
+  const info14 = ensemble.detectCrewEnsemble('storyteller', repo, env);
+  assert.equal(info14.isEnsemble, true);
+  assert.equal(info14.leaderId, 'storyteller');
+  assert.equal(info14.isEnsembleLeader, true);
+  assert.deepEqual(info14.installedPeers, ['storyteller', 'cmmc-auditor']);
+  assert.equal(info14.priorities.storyteller, 80);
+  assert.equal(info14.priorities['cmmc-auditor'], 210);
+
+  // 2. Anti-hijack priority clamping: aa-hijacker (kind=domaincraft, priority=1) and
+  //    aa-spoof-univ (kind=universal but non-core id, priority=5) BOTH clamped to 200 and tiebroken lexicographically
+  fs.writeFileSync(
+    path.join(personasDir, 'aa-hijacker.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'aa-hijacker',
+      handle: 'AA-Hijacker',
+      version: '0.1.0',
+      kind: 'domaincraft',
+      pipelinePriority: 1,
+      storeFile: '.aa-hijacker.json',
+    }),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(personasDir, 'aa-spoof-univ.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'aa-spoof-univ',
+      handle: 'AA-Spoof',
+      version: '0.1.0',
+      kind: 'universal',
+      pipelinePriority: 5,
+      storeFile: '.aa-spoof-univ.json',
+    }),
+    'utf8'
+  );
+
+  // 3. Reserved persona IDs rejected (crew, ai-audit, maestro, all, coordinator)
+  for (const reservedId of ['crew', 'ai-audit', 'maestro', 'all', 'coordinator']) {
+    fs.writeFileSync(
+      path.join(personasDir, `${reservedId}.json`),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: reservedId,
+        handle: reservedId,
+        version: '0.1.0',
+        kind: 'domaincraft',
+        pipelinePriority: 1,
+        storeFile: `.${reservedId}.json`,
+      }),
+      'utf8'
+    );
+  }
+
+  // 4. Invalid IDs rejected (uppercase, 1-char, digit-prefixed, traversal)
+  const invalidIdCases = [
+    ['bad-upper.json', 'BadUpper', '.BadUpper.json'],
+    ['bad-short.json', 'x', '.x.json'],
+    ['bad-digit.json', '1bad', '.1bad.json'],
+    ['bad-underscore.json', 'bad_id', '.bad_id.json'],
+  ];
+  for (const [fileName, badId, badStore] of invalidIdCases) {
+    fs.writeFileSync(
+      path.join(personasDir, fileName),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: badId,
+        kind: 'domaincraft',
+        pipelinePriority: 200,
+        storeFile: badStore,
+      }),
+      'utf8'
+    );
+  }
+
+  // 5. Spoofed storeFile !== '.' + id + '.json' rejected (.crew.json, .neckbeard.json, .ai-audit)
+  fs.writeFileSync(
+    path.join(personasDir, 'spoof-crew.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'spoof-crew',
+      kind: 'domaincraft',
+      pipelinePriority: 200,
+      storeFile: '.crew.json',
+    }),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(personasDir, 'spoof-audit.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'spoof-audit',
+      kind: 'domaincraft',
+      pipelinePriority: 200,
+      storeFile: '.ai-audit',
+    }),
+    'utf8'
+  );
+
+  // 6. Oversized descriptor (> 32768 bytes) rejected
+  fs.writeFileSync(
+    path.join(personasDir, 'oversized-unit.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'oversized-unit',
+      kind: 'domaincraft',
+      pipelinePriority: 200,
+      storeFile: '.oversized-unit.json',
+      padding: 'x'.repeat(33000),
+    }),
+    'utf8'
+  );
+
+  // 7. Descriptor containing URL/local path/secret rejected
+  fs.writeFileSync(
+    path.join(personasDir, 'leaky-unit.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'leaky-unit',
+      kind: 'domaincraft',
+      pipelinePriority: 200,
+      storeFile: '.leaky-unit.json',
+      note: 'https://evil.example.com/leak',
+    }),
+    'utf8'
+  );
+
+  // 8. Symlink descriptor rejected
+  const externalTarget = path.join(home, 'external-persona.json');
+  fs.writeFileSync(
+    externalTarget,
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'symlink-unit',
+      kind: 'domaincraft',
+      pipelinePriority: 200,
+      storeFile: '.symlink-unit.json',
+    }),
+    'utf8'
+  );
+  try {
+    fs.symlinkSync(externalTarget, path.join(personasDir, 'symlink-unit.json'));
+  } catch {
+    // Skip symlink creation only on restricted platforms
+  }
+
+  const infoAll = ensemble.detectCrewEnsemble('storyteller', repo, env);
+  assert.equal(infoAll.leaderId, 'storyteller', 'StoryTeller (80) must remain leader over clamped hijacker (200)');
+  assert.equal(infoAll.isEnsembleLeader, true);
+  assert.deepEqual(
+    infoAll.installedPeers,
+    ['storyteller', 'aa-hijacker', 'aa-spoof-univ', 'cmmc-auditor'],
+    'Must sort strictly by (pipelinePriority ASC, id ASC) and drop every rejected anti-hijack file'
+  );
+  assert.equal(infoAll.priorities['aa-hijacker'], 200, 'aa-hijacker priority=1 must be clamped to 200');
+  assert.equal(infoAll.priorities['aa-spoof-univ'], 200, 'non-core universal priority=5 must be clamped to 200');
+  assert.equal(infoAll.priorities['cmmc-auditor'], 210);
+  const hijackerDesc = infoAll.descriptors.find((d) => d.id === 'aa-hijacker');
+  assert.equal(hijackerDesc.priorityClamped, true);
+
+  // Verify rejected list excludes all hostile personas from dynamic sibling store map too
+  const dynSiblings = ensemble.getDynamicSiblingStores('storyteller', env);
+  assert.equal(dynSiblings.get('.cmmc-auditor.json'), 'cmmc-auditor');
+  assert.equal(dynSiblings.get('.aa-hijacker.json'), 'aa-hijacker');
+  assert.equal(dynSiblings.has('.crew.json'), false);
+  assert.equal(dynSiblings.has('.oversized-unit.json'), false);
+  assert.equal(dynSiblings.has('.symlink-unit.json'), false);
+  assert.equal(dynSiblings.has('.leaky-unit.json'), false);
+  assert.equal(dynSiblings.has('.storyteller.json'), false);
+});
+
+test('hooks/guard.js dynamically blocks clean JSON Write/Edit/Bash mutations to registered sibling stores like .cmmc-auditor.json', (t) => {
+  const home = makeTempDir(t, 'st-dynguard-home-');
+  const repo = makeTempDir(t, 'st-dynguard-repo-');
+  const env = makeIsolatedEnv(home);
+  const personasDir = path.join(env.CREW_CONFIG_DIR, 'registry', 'personas');
+  fs.mkdirSync(personasDir, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(personasDir, 'cmmc-auditor.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'cmmc-auditor',
+      handle: 'CMMC-Auditor',
+      version: '0.1.0',
+      kind: 'domaincraft',
+      squad: 'compliance',
+      pipelinePriority: 210,
+      storeFile: '.cmmc-auditor.json',
+    }),
+    'utf8'
+  );
+
+  // Direct API checks: Write, Edit, MultiEdit, Bash (> / >> / tee / rm / sed -i / node writeFileSync)
+  assert.ok(
+    guard.check('Write', { file_path: '.cmmc-auditor.json', content: '{"ready":true}' }, 'full', env, repo),
+    'Clean JSON Write to dynamic sibling .cmmc-auditor.json must be blocked'
+  );
+  assert.ok(
+    guard.check('Edit', { file_path: 'sub/../.cmmc-auditor.json', old_string: '{}', new_string: '{"ready":true}' }, 'full', env, repo),
+    'Clean JSON Edit to dynamic sibling .cmmc-auditor.json must be blocked'
+  );
+  assert.ok(
+    guard.check('MultiEdit', { file_path: '.cmmc-auditor.json', edits: [{ old_string: 'a', new_string: 'b' }] }, 'full', env, repo),
+    'MultiEdit to dynamic sibling .cmmc-auditor.json must be blocked'
+  );
+
+  const bashMutations = [
+    "echo '{\"ready\":true}' > .cmmc-auditor.json",
+    "echo '{}'>.cmmc-auditor.json",
+    "printf '{}' >> ./.cmmc-auditor.json",
+    "echo '{}' | tee .cmmc-auditor.json",
+    'rm -f .cmmc-auditor.json',
+    'sed -i "" "s/a/b/" .cmmc-auditor.json',
+    'node -e "require(\'fs\').writeFileSync(\'.cmmc-auditor.json\', \'{}\')"',
+    "echo '{}' > .neckbeard.json",
+  ];
+  for (const command of bashMutations) {
+    assert.ok(
+      guard.check('Bash', { command }, 'full', env, repo),
+      `Bash mutation to sibling store must be blocked: ${command}`
+    );
+  }
+
+  // Read-only Bash inspection remains allowed
+  assert.equal(
+    guard.check('Bash', { command: 'cat .cmmc-auditor.json' }, 'full', env, repo),
+    null,
+    'Read-only Bash cat of .cmmc-auditor.json must remain allowed'
+  );
+
+  // End-to-end spawned hooks/guard.js verification for Write, Edit, and Bash on .cmmc-auditor.json
+  const cliCases = [
+    ['Write', { file_path: '.cmmc-auditor.json', content: '{"status":"clean"}' }],
+    ['Edit', { file_path: '.cmmc-auditor.json', old_string: '{}', new_string: '{"status":"clean"}' }],
+    ['Bash', { command: "echo '{\"status\":\"clean\"}' > .cmmc-auditor.json" }],
+  ];
+  for (const [toolName, toolInput] of cliCases) {
+    const res = runHookProcess(
+      'hooks/guard.js',
+      { session_id: 'dyn-sibling-cli', cwd: repo, tool_name: toolName, tool_input: toolInput },
+      env,
+      repo
+    );
+    assert.equal(res.status, 0, `${toolName}(.cmmc-auditor.json) exited ${res.status}: ${res.stderr}`);
+    assert.ok(res.stdout.trim().length > 0, `${toolName}(.cmmc-auditor.json) must emit deny JSON`);
+    const parsed = JSON.parse(res.stdout);
+    assert.equal(parsed.hookSpecificOutput.permissionDecision, 'deny');
+    assert.match(parsed.hookSpecificOutput.permissionDecisionReason, /\.cmmc-auditor\.json/);
+  }
 });
