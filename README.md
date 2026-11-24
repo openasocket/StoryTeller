@@ -56,29 +56,76 @@ Full schemas, exact 13-persona `CREW_PIPELINE_ORDER`, wire contracts, and Crew i
 
 ---
 
-## Repository Status & Build Playbook
+## Repository Status (Shipped & Verified v0.1.0)
 
-This repository has completed **Crew Universe Bootstrap & Interop Audit** (`AGENTS.md`, `CREW_PROTOCOL.md`, `README.md`, `.gitignore`) and includes a hardened, self-contained 5-phase Auto Run build playbook under [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](.maestro/playbooks/2026-11-23-StoryTeller-Build/) to build the complete 8-harness plugin:
+All 5 build phases under [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](.maestro/playbooks/2026-11-23-StoryTeller-Build/) are **complete and verified** (`npm test` passes 26/26 zero-dependency `node:test` suites across `test/portable.test.js`, `test/memory.test.js`, and `test/hooks.test.js`):
 
-| Phase | Playbook Document | Scope |
-| :-: | :--- | :--- |
-| 01 | `STORYTELLER-01.md` | `package.json`, `LICENSE`, `.storyteller.json`, 6 skills (`skills/storyteller*`), `skills/plugin.json`, 2 subagents (`agents/storyteller*.md`) |
-| 02 | `STORYTELLER-02.md` | `hooks/lib.js`, unified `$CREW_CONFIG_DIR` 3-Tier Memory & GRPO engine (`hooks/memory.js`), single-owner campaign ledger, `[CREW-PUSHBACK]`/`[CREW-SYNC]`/`[STORYTELLER-CAMPAIGN]` envelopes, VIBES read-only & 13-persona peer discovery (`hooks/ledger.js`) |
-| 03 | `STORYTELLER-03.md` | 13-persona `hooks/ensemble.js`, `PreToolUse` guard (`hooks/guard.js`), `hooks/claude-hooks.json`, lifecycle hooks + `/storyteller-memory` Inspector, `.crew/sparks.yaml` (with `.maestro/cue.yaml` read-fallback compat) & `.crew/universe-links.json` |
-| 04 | `STORYTELLER-04.md` | All 8 harness manifests, Dual Adaptive vendored `assets/` (`nate` & `nora`, light & dark) + `scripts/build-assets.mjs`, native Pi & OpenCode extensions, and hardened hermetic `scripts/install-all.js` |
-| 05 | `STORYTELLER-05.md` | Hostile-input guard, `.crew.json`/VIBES protection, `[CREW-PUSHBACK]`, `$CREW_CONFIG_DIR` memory-poisoning, compartment-wall, token-budget, shim/TOML/cache-pruning, and 8-harness portability test suites (`test/*.test.js`) + full `npm test` verification |
+| Phase | Playbook Document | Status | Shipped Scope |
+| :-: | :--- | :-: | :--- |
+| 01 | `STORYTELLER-01.md` | ✅ Shipped | `package.json`, `LICENSE`, `.storyteller.json`, 6 skills (`skills/storyteller*`), `skills/plugin.json`, 2 subagents (`agents/storyteller*.md`) |
+| 02 | `STORYTELLER-02.md` | ✅ Shipped | `hooks/lib.js`, unified `$CREW_CONFIG_DIR` 3-Tier Memory & GRPO engine (`hooks/memory.js`), single-owner campaign ledger, `[CREW-PUSHBACK]`/`[CREW-SYNC]`/`[STORYTELLER-CAMPAIGN]` envelopes, VIBES read-only & 13-persona peer discovery (`hooks/ledger.js`) |
+| 03 | `STORYTELLER-03.md` | ✅ Shipped | 13-persona `hooks/ensemble.js`, `PreToolUse` guard (`hooks/guard.js`), `hooks/claude-hooks.json`, lifecycle hooks (`hooks/session-start.js`, `hooks/subagent-start.js`, `hooks/prompt.js`) + `/storyteller-memory` Inspector, `.crew/sparks.yaml` (with `.maestro/cue.yaml` read-fallback compat) & `.crew/universe-links.json` |
+| 04 | `STORYTELLER-04.md` | ✅ Shipped | All 8 harness manifests, Dual Adaptive vendored `assets/` (`nate` & `nora`, light & dark) + `scripts/build-assets.mjs`, native Pi & OpenCode extensions, and hardened hermetic `scripts/install-all.js` |
+| 05 | `STORYTELLER-05.md` | ✅ Shipped | Hostile-input `node:test` suites (`test/portable.test.js`, `test/memory.test.js`, `test/hooks.test.js`) + full `npm test` and `--dry-run --json` verification |
 
 ---
 
-## Target 8-Harness Compatibility
+## Shipped Skills, Subagents, Commands & Assets
 
-Once the build playbook completes, one hermetic command installs and updates StoryTeller across every detected local AI harness (`Claude Code`, `OpenAI Codex`, `GitHub Copilot CLI`, `Grok CLI`, `Antigravity CLI`, `Gemini CLI`, `Pi / Oh My Pi`, `OpenCode / Kilo Code`):
+### Skills & Subagents
+- **6 Skills (`skills/`):**
+  - [`skills/storyteller/SKILL.md`](skills/storyteller/SKILL.md) — Core persona contract (byte-identical body to [`AGENTS.md`](AGENTS.md))
+  - [`skills/storyteller-icp/SKILL.md`](skills/storyteller-icp/SKILL.md) — ICP & joint market positioning with `RainMaker`
+  - [`skills/storyteller-copy/SKILL.md`](skills/storyteller-copy/SKILL.md) — Proof-backed messaging & landing-page copy (`INV-DC-10` Copy Lock aware)
+  - [`skills/storyteller-seo/SKILL.md`](skills/storyteller-seo/SKILL.md) — Compounding SEO/AEO topic clusters & answer surfaces
+  - [`skills/storyteller-launch/SKILL.md`](skills/storyteller-launch/SKILL.md) — Attribution-wired launch funnels, `[STORYTELLER-CAMPAIGN]`, `[CREW-PUSHBACK]`, and `[CREW-SYNC]`
+  - [`skills/storyteller-memory/SKILL.md`](skills/storyteller-memory/SKILL.md) — Unified `$CREW_CONFIG_DIR` 3-Tier Memory Inspector (`inspect | pin | edit | forget | reset`)
+- **2 Subagents (`agents/`):**
+  - [`agents/storyteller.md`](agents/storyteller.md) — Primary Narrative Nate / Nora Growth specialist
+  - [`agents/storyteller-auditor.md`](agents/storyteller-auditor.md) — Read-only positioning, proof-parity, copy-lock, and attribution auditor
 
+### Interactive Slash Commands
+- **Levels & Personas:** `/storyteller [lite|full|paranoid|off]`, `stop storyteller`, `/nate`, `/nathan`, `/nora`, `/storyteller persona [nate|nathan|nora]`
+- **Ledger & Gatekeeper:** `/storyteller thesis [text]`, `/storyteller icp [text]`, `/storyteller claim [text]`, `/storyteller campaign [text]`, `/storyteller pushback [text]`, `/storyteller audit`, `/storyteller crew`, `/storyteller share [on|off]`
+- **3-Tier Memory Inspector:** `/storyteller-memory [inspect|list|pin <id>|edit <id> <text>|forget <id>|reset [bucket]]` (also via `/storyteller memory ...`)
+
+### CLI & Verification Commands
 ```bash
-node scripts/install-all.js
-# preview without changes:
+# Run full hostile-input test suite (zero external dependencies)
+npm test
+
+# Preview multi-harness sync without modifying local installs
 node scripts/install-all.js --dry-run
+node scripts/install-all.js --dry-run --json
+
+# Install / update StoryTeller across all detected local harnesses
+npm run sync            # alias: npm run install:all / node scripts/install-all.js [--no-pull]
+
+# Regenerate deterministic Dual Adaptive SVG, PNG, and ICO assets
+npm run build:assets    # node scripts/build-assets.mjs
 ```
+
+### Vendored Dual Adaptive Visual Assets (`assets/` + `favicon.ico`)
+- **18 SVGs (`assets/`):** `logo*.svg`, `badge*.svg`, and `seal*.svg` across default, `-dark`, `-nate`, `-nate-dark`, `-nora`, and `-nora-dark`
+- **10 Raster Icons (`assets/icons/`):** `favicon-16x16.png`, `favicon-32x32.png`, `favicon-48x48.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `nate-icon-512.png`, `nora-icon-512.png`, `nate-dark-icon-512.png`, `nora-dark-icon-512.png`
+- **Multi-Size Favicons:** `favicon.ico` and `assets/favicon.ico`
+
+---
+
+## Shipped 8-Harness Compatibility
+
+One hermetic, zero-dependency command (`node scripts/install-all.js`, `shell: false` unconditionally) installs and updates StoryTeller across all 8 compatible AI coding harnesses:
+
+| Harness | Shipped Manifest / Extension Files |
+| :--- | :--- |
+| **Claude Code** | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/claude-hooks.json` |
+| **OpenAI Codex** | `.codex-plugin/plugin.json`, `hooks/claude-hooks.json` |
+| **GitHub Copilot CLI** | `.github/plugin/plugin.json`, `.github/copilot-instructions.md` |
+| **Grok CLI** | `.grok-plugin/marketplace.json` |
+| **Antigravity CLI** | `plugin.json`, `skills/plugin.json` |
+| **Gemini CLI** | `gemini-extension.json` |
+| **Pi / Oh My Pi** | `pi-extension/package.json`, `pi-extension/index.js` |
+| **OpenCode / Kilo Code** | `.opencode/plugins/storyteller.mjs` |
 
 ## License
 
