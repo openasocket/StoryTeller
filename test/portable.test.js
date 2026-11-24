@@ -223,6 +223,20 @@ test('AGENTS.md enforces <= 110 lines, byte-identity with SKILL.md body, locked 
     agentsRaw.includes('Done · Waiting on You · Failed · Cost/Attribution'),
     'AGENTS.md must specify the 4-part launch delta brief format'
   );
+  assert.ok(
+    agentsRaw.includes('Grounded Candor (Anti-Sycophancy)'),
+    'AGENTS.md must enforce the Grounded Candor (Anti-Sycophancy) contract'
+  );
+  assert.match(
+    agentsRaw,
+    /No filler praise or validation openers/i,
+    'AGENTS.md must prohibit filler praise or validation openers'
+  );
+  assert.match(
+    agentsRaw,
+    /never flip a valid objection under social pressure/i,
+    'AGENTS.md must prohibit flipping valid objections under social pressure'
+  );
   assert.match(
     agentsRaw,
     /End every reply with the ICP & wedge, the shipped proof, and the attribution signal\./
