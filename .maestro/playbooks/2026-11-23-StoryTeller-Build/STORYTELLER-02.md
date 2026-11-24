@@ -4,7 +4,7 @@ Implement StoryTeller's zero-dependency Node.js (`>=18`) core runtime modules un
 
 <!-- MAESTRO:MODEL tier="high" effort="high" reason="The unified $CREW_CONFIG_DIR memory layout, Compliance Compartment Wall, Memory Write Authority gate, and single-owner ledger censorship enforce non-bypassable safety and interop invariants." -->
 
-- [ ] Create `hooks/lib.js` with zero external dependencies and no network calls:
+- [x] Create `hooks/lib.js` with zero external dependencies and no network calls:
   - Constants: `LEVELS = ['lite', 'full', 'paranoid']`, `DEFAULT_LEVEL = 'full'`, `PERSONAS = ['nate', 'nora']`, `DEFAULT_PERSONA = 'nate'`.
   - Exports: `normalizeLevel` (`ultra` aliases `paranoid`), `normalizePersona` (`nate`/`nathan` -> `'nate'`, `nora` -> `'nora'`), `personaLabel` (`'Narrative Nate (Nathan)'` vs `'Narrative Nora (Nora)'`), `configBase(env)`, `crewConfigDir(env)` (returns `env.CREW_CONFIG_DIR || path.join(configBase(env), 'crew')` — NEVER invents `~/.config/storyteller/`), `claudeDir(env)`, `telemetryDir(env)` (`path.join(crewConfigDir(env), 'telemetry', 'storyteller')`), `defaultLevel(env)` (`STORYTELLER_LEVEL` > `$CREW_CONFIG_DIR/personas/storyteller/config.json` > `'full'`), `defaultPersona(env)` (`STORYTELLER_PERSONA` > config > `'nate'`).
   - Per-session hashed state files in `stateDir(env)` (`STORYTELLER_STATE_DIR` or `os.tmpdir()/storyteller-<uid>`) using atomic write+rename (`0o700` dir, `0o600` file): `statePath`, `readLevel`, `writeLevel`.
@@ -12,6 +12,7 @@ Implement StoryTeller's zero-dependency Node.js (`>=18`) core runtime modules un
   - Safe hook I/O: `readInput(timeoutMs = 1000)` bounded to `MAX_INPUT = 4 * 1024 * 1024`, `emitContext(event, text)`, `emitDeny(reason)`.
   - `rules(level, persona)` loading `skills/storyteller/SKILL.md` (stripped of YAML frontmatter) and prepending the active mode header; export `detectCrewEnsemble` and `formatEnsembleRules` via lazy require of `./ensemble` with safe singleton fallback if absent during Phase 2.
   - Verify module loads and resolves `CREW_CONFIG_DIR` cleanly via `node -e "const lib=require('./hooks/lib'); const d=lib.crewConfigDir({CREW_CONFIG_DIR:'/tmp/crew-test'}); if(d!=='/tmp/crew-test') process.exit(1); console.log('LIB_OK', Object.keys(lib).length, lib.personaLabel('nate'), lib.personaLabel('nora'));"`.
+  - _Completed: Created zero-dependency `hooks/lib.js` with unified `$CREW_CONFIG_DIR` resolution, atomic `0o700`/`0o600` per-session state, guard telemetry counters, 4 MiB bounded stdin hook I/O, SKILL.md rules loader, and lazy `./ensemble` bridge with singleton fallback; verified `LIB_OK 33 Narrative Nate (Nathan) Narrative Nora (Nora)`._
 
 - [ ] Create `hooks/memory.js` implementing the canonical unified `$CREW_CONFIG_DIR` **3-Tier Memory & Self-Improvement Engine** defined in `CREW_PROTOCOL.md`:
   - **Exact Unified Path Resolver (`resolveMemoryPaths({ env, enclave = 'commercial', teamSlug = 'default', personaId = 'storyteller' })`):**
