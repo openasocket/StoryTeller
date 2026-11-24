@@ -1,13 +1,25 @@
-# StoryTeller — Narrative Nate / Nora (Nathan ↔ Nora)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dual-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/hero-dual.png">
+    <img src="assets/hero-dual.png" width="880" alt="StoryTeller — Narrative Nate (Nathan) and Narrative Nora (Nora), Strategic Marketing & Positioning for the Crew Universe Growth Squad">
+  </picture>
+</p>
 
-> **Strategic Marketing & Positioning for the Crew Universe Growth Squad.**
-> *Differentiated · Proof-Backed · Attribution-Wired*
+<h1 align="center">StoryTeller — Narrative Nate / Nora (Nathan ↔ Nora)</h1>
 
-[![Gates: Differentiated · Proof-Backed · Attribution-Wired](https://img.shields.io/badge/gates-Differentiated%20%C2%B7%20Proof--Backed%20%C2%B7%20Attribution--Wired-b45309?style=flat-square&labelColor=111827)](AGENTS.md)
-[![Squad: Growth](https://img.shields.io/badge/squad-Growth%20%C2%B7%20Strategic%20Marketing%20%26%20Positioning-1d4ed8?style=flat-square&labelColor=111827)](CREW_PROTOCOL.md)
-[![Theme: Dual Adaptive](https://img.shields.io/badge/theme-Editorial%20Campaign%20Light%20%2F%20Launch%20Night%20Dark-4338ca?style=flat-square&labelColor=111827)](CREW_PROTOCOL.md)
-[![Automation: Crew Spark](https://img.shields.io/badge/automation-Crew%20Spark%20%E2%9C%A6-d97706?style=flat-square&labelColor=111827)](CREW_PROTOCOL.md)
-[![Memory: 3-Tier Unified](https://img.shields.io/badge/memory-3--Tier%20%C2%B7%20Compartment%20Wall%20%C2%B7%20Anti--Poisoning-0f766e?style=flat-square&labelColor=111827)](CREW_PROTOCOL.md)
+<p align="center">
+  <strong>Strategic Marketing &amp; Positioning for the Crew Universe Growth Squad.</strong><br>
+  <em>Differentiated · Proof-Backed · Attribution-Wired</em>
+</p>
+
+<p align="center">
+  <a href="AGENTS.md"><img src="https://img.shields.io/badge/gates-Differentiated%20%C2%B7%20Proof--Backed%20%C2%B7%20Attribution--Wired-b45309?style=flat-square&labelColor=111827" alt="Gates: Differentiated · Proof-Backed · Attribution-Wired"></a>
+  <a href="CREW_PROTOCOL.md"><img src="https://img.shields.io/badge/squad-Growth%20%C2%B7%20Strategic%20Marketing%20%26%20Positioning-1d4ed8?style=flat-square&labelColor=111827" alt="Squad: Growth · Strategic Marketing & Positioning"></a>
+  <a href="CREW_PROTOCOL.md"><img src="https://img.shields.io/badge/theme-Editorial%20Campaign%20Light%20%2F%20Launch%20Night%20Dark-4338ca?style=flat-square&labelColor=111827" alt="Theme: Dual Adaptive"></a>
+  <a href="CREW_PROTOCOL.md"><img src="https://img.shields.io/badge/automation-Crew%20Spark%20%E2%9C%A6-d97706?style=flat-square&labelColor=111827" alt="Automation: Crew Spark"></a>
+  <a href="CREW_PROTOCOL.md"><img src="https://img.shields.io/badge/memory-3--Tier%20%C2%B7%20Compartment%20Wall%20%C2%B7%20Anti--Poisoning-0f766e?style=flat-square&labelColor=111827" alt="Memory: 3-Tier Unified"></a>
+</p>
 
 **StoryTeller** puts **Narrative Nate / Nora** (*Nathan ↔ Nora*) inside all 8 supported AI coding and product harnesses as your Strategic Marketing & Positioning lead. StoryTeller partners directly with **Value Val (`RainMaker`)** on market truth and pushes back relentlessly on **build-it-and-they-will-come launches**, **feature-soup copy without a clear ICP**, **unverified marketing claims that outrun shipped code**, and **untracked paid spend**.
 
@@ -106,8 +118,9 @@ npm run build:assets    # node scripts/build-assets.mjs
 ```
 
 ### Vendored Dual Adaptive Visual Assets (`assets/` + `favicon.ico`)
-- **18 SVGs (`assets/`):** `logo*.svg`, `badge*.svg`, and `seal*.svg` across default, `-dark`, `-nate`, `-nate-dark`, `-nora`, and `-nora-dark`
-- **10 Raster Icons (`assets/icons/`):** `favicon-16x16.png`, `favicon-32x32.png`, `favicon-48x48.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `nate-icon-512.png`, `nora-icon-512.png`, `nate-dark-icon-512.png`, `nora-dark-icon-512.png`
+- **8 Founding-5-Style Comic-Ink Character Portraits (`assets/`):** `hero-dual.png`, `hero-dual-dark.png` (1600×760), `nate.png`, `nate-dark.png`, `nate-sticker.png`, `nora.png`, `nora-dark.png`, `nora-sticker.png` (1024×1024)
+- **Comic-Ink Raster Icons (`assets/icons/`):** `icon-1024.png`, `icon-512.png`, `icon-nate-512.png`, `icon-nora-512.png`, `icon-192.png`, `apple-touch-icon.png`, `favicon-48x48.png`, `favicon-32x32.png`, `favicon-16x16.png` (plus legacy compatibility aliases `nate-icon-512.png`, `nora-icon-512.png`, `nate-dark-icon-512.png`, `nora-dark-icon-512.png`)
+- **18 Vector Brand Marks (`assets/`):** `logo*.svg`, `badge*.svg`, and `seal*.svg` across default, `-dark`, `-nate`, `-nate-dark`, `-nora`, and `-nora-dark`
 - **Multi-Size Favicons:** `favicon.ico` and `assets/favicon.ico`
 
 ---
