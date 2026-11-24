@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "storyteller",
+  "description": "Strategic marketing, differentiated positioning, proof-backed narratives, and attribution-wired launch funnels for the Crew Universe Growth Squad.",
+  "owner": {
+    "name": "storyteller contributors"
+  },
+  "plugins": [
+    {
+      "name": "storyteller",
+      "description": "Strategic marketing, differentiated positioning, proof-backed narratives, and attribution-wired launch funnels for the Crew Universe Growth Squad.",
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}
