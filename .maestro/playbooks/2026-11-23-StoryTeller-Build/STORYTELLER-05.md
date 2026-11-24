@@ -4,7 +4,7 @@ Build zero-dependency `node:test` test suites covering 8-harness portability, ve
 
 <!-- MAESTRO:MODEL tier="high" effort="high" reason="Tests must include concrete hostile inputs proving every security, memory-poisoning, compartment-wall, shim-injection, cache-pruning, token-budget, and launch-gate invariant fails closed." -->
 
-- [ ] Create `test/portable.test.js` using `node:test` and `node:assert`:
+- [x] Create `test/portable.test.js` using `node:test` and `node:assert`:
   - Verifies every required file in the repository layout exists (`AGENTS.md`, `README.md`, `CREW_PROTOCOL.md`, `LICENSE`, `package.json`, all 8 harness manifests/extensions, all 6 skills, both subagents, all 8 hook modules + `hooks/claude-hooks.json`, `.crew/sparks.yaml`, `.crew/universe-links.json`, `scripts/build-assets.mjs`, `scripts/install-all.js`).
   - Verifies vendored visual `assets/` exist for both alter-egos (`nate` & `nora`) and both themes (light & dark): SVG `<svg` root check on `logo*`, `badge*`, `seal*`; valid PNG magic bytes (`89504e470d0a1a0a`) on `assets/icons/*.png`; valid ICO header (`00000100`) on `favicon.ico` and `assets/favicon.ico`.
   - Verifies `hooks/hooks.json` does NOT exist and `"hooks"` key is absent from `plugin.json`, `skills/plugin.json`, and `.github/plugin/plugin.json`.
@@ -15,6 +15,7 @@ Build zero-dependency `node:test` test suites covering 8-harness portability, ve
     - `mergeGrokEnabledPluginsToml`: collapses single-line, multi-line, commented (`#`), and duplicate `enabled = [...]` arrays while preserving sibling Crew plugins (`headhoncho`, `rainmaker`, `neckbeard`, `storyteller`) and rejecting invalid/non-`^[a-z0-9-]+$` plugin IDs.
     - `pruneSupersededCaches`: in an isolated temp `$HOME`, proves superseded old-version directories under Claude Code (`cache/storyteller/storyteller/0.0.9`), Codex (`cache/storyteller/storyteller/0.0.9` + `plugin-install-stale`), and duplicate Grok `installed-plugins/storyteller-stale` are pruned while the active version survives.
     - `syncAllHarnesses({ dryRun: true, env: isolatedEnv })` returns all 8 harnesses cleanly.
+  - _Completed: Created `test/portable.test.js` (10 `node:test` suites covering full repo layout, ESM extension loading, Dual Adaptive SVG/PNG/ICO headers for `nate` & `nora`, hooks split invariant, `AGENTS.md` byte-identity & leak checks, `.crew/sparks.yaml`/`.crew/universe-links.json`/`.storyteller.json` safety, and `scripts/install-all.js` RT-GATE-10 shim resolution, Grok TOML merge, superseded cache pruning, and 8-harness dry-run sync); verified 10/10 passing via `node --test test/portable.test.js`._
 
 - [ ] Create `test/memory.test.js` using `node:test` and `node:assert` with hostile security and token-budget test cases (all isolated under temp `CREW_CONFIG_DIR`):
   - Verifies exact unified `$CREW_CONFIG_DIR` paths for commercial scope (`memory/agents/storyteller/{preferences.jsonl,insights.jsonl,learned-skills/<slug>.md,dead-ends.jsonl}`, `memory/teams/<team>/{canon-truth.json,causal-graph.jsonl}`, `memory/grpo-signals.jsonl`) AND regulated enclave scope (`enclaves/<enclave-id>/memory/agents/storyteller/...`, `enclaves/<enclave-id>/team-memory/...`, `enclaves/<enclave-id>/grpo-signals.jsonl`).
