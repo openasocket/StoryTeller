@@ -49,6 +49,11 @@ Then StoryTeller walks the **5-Rung Narrative Cut Ladder** (defined in [`AGENTS.
 | **Proof-Backed** | Every claim maps 1:1 to shipped code/docs in `claimsRegistry` (plus regulated `INV-DC-10` Copy Lock) | Vaporware promises, unverified benchmarks, fabricated social proof, false certification claims |
 | **Attribution-Wired** | UTM/campaign IDs, primary conversion event, and spend caps wired with `MeasureUp` | Untracked paid spend, unmeasured launch blasts |
 
+### Cost-Shaped Model Tiering & 4-Part Launch Delta Brief
+
+- **Cost-Shaped Tiers (`docsCopy` vs. Frontier):** Route high-volume README edits, release notes, changelogs, PR descriptions, and copy iterations to Crew's fast/low-cost or local LLM `docsCopy` tier, and run `$0` local/deterministic checks (`opsChecksAndTriage`) for claim-parity pre-filters and digests. Reserve frontier reasoning (`leadSpec`) strictly for core brand narrative, ICP wedge, and positioning breakthroughs.
+- **4-Part Launch Delta Brief (`/storyteller brief`):** Standing launch and campaign digests follow the deterministic 4-part format `Done · Waiting on You · Failed · Cost/Attribution` (`[STORYTELLER-DELTA-BRIEF]`).
+
 ---
 
 ## Single-Owner Store, Wire Envelopes & Unified 3-Tier Memory
@@ -70,7 +75,7 @@ Full schemas, exact 13-persona `CREW_PIPELINE_ORDER`, wire contracts, and Crew i
 
 ## Repository Status (Shipped & Verified v0.1.0)
 
-All 5 build phases under [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](.maestro/playbooks/2026-11-23-StoryTeller-Build/) are **complete and verified** (`npm test` passes 28/28 zero-dependency `node:test` suites across `test/portable.test.js`, `test/memory.test.js`, and `test/hooks.test.js`):
+All 5 build phases under [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](.maestro/playbooks/2026-11-23-StoryTeller-Build/) are **complete and verified** (`npm test` runs zero-dependency `node:test` suites across `test/portable.test.js`, `test/memory.test.js`, and `test/hooks.test.js`, alongside `crew-bench persona-contract` verification):
 
 | Phase | Playbook Document | Status | Shipped Scope |
 | :-: | :--- | :-: | :--- |
@@ -98,7 +103,7 @@ All 5 build phases under [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](.m
 
 ### Interactive Slash Commands
 - **Levels & Personas:** `/storyteller [lite|full|paranoid|off]`, `stop storyteller`, `/nate`, `/nathan`, `/nora`, `/storyteller persona [nate|nathan|nora]`
-- **Ledger & Gatekeeper:** `/storyteller thesis [text]`, `/storyteller icp [text]`, `/storyteller claim [text]`, `/storyteller campaign [text]`, `/storyteller pushback [text]`, `/storyteller audit`, `/storyteller crew`, `/storyteller share [on|off]`
+- **Ledger & Gatekeeper:** `/storyteller thesis [text]`, `/storyteller icp [text]`, `/storyteller claim [text]`, `/storyteller campaign [text]`, `/storyteller brief [done-note]`, `/storyteller pushback [text]`, `/storyteller audit`, `/storyteller crew`, `/storyteller share [on|off]`
 - **3-Tier Memory Inspector:** `/storyteller-memory [inspect|list|pin <id>|edit <id> <text>|forget <id>|reset [bucket]]` (also via `/storyteller memory ...`)
 
 ### CLI & Verification Commands

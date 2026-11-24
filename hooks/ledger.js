@@ -1409,6 +1409,110 @@ function formatSyncEnvelope(sync = {}) {
   ].join('\n');
 }
 
+/**
+ * Standing 4-Part Launch Delta Brief (`Done · Waiting on You · Failed · Cost/Attribution`).
+ * Generated deterministically at $0 LLM cost from `.storyteller.json` + read-only VIBES metrics,
+ * or from explicit caller fields, strictly censored via sanitizeText.
+ */
+function formatLaunchDeltaBrief(brief = {}, ledger = null, options = {}) {
+  const cfg = ledger && typeof ledger === 'object' ? ledger : null;
+  const claims = cfg && Array.isArray(cfg.claimsRegistry) ? cfg.claimsRegistry : [];
+  const campaigns = cfg && Array.isArray(cfg.campaigns) ? cfg.campaigns : [];
+  const verifiedClaims = claims.filter((c) => c && c.verified && String(c.shippedEvidence || '').trim());
+  const unverifiedClaims = claims.filter((c) => c && (!c.verified || !String(c.shippedEvidence || '').trim()));
+
+  let doneText = typeof brief.done === 'string' && brief.done.trim() ? brief.done : '';
+  if (!doneText) {
+    const shippedCamps = campaigns
+      .filter((c) => c && ['ready', 'active', 'launched', 'completed'].includes(String(c.status || '').toLowerCase()))
+      .slice(0, 4)
+      .map((c) => `${c.id}[${c.status}]: ${c.title}`);
+    const parts = [];
+    if (claims.length > 0) parts.push(`${verifiedClaims.length}/${claims.length} verified claims`);
+    if (shippedCamps.length > 0) parts.push(shippedCamps.join('; '));
+    doneText = parts.length > 0 ? parts.join(' · ') : 'No shipped campaign deltas recorded yet';
+  }
+
+  let waitingText = typeof brief.waitingOnYou === 'string' && brief.waitingOnYou.trim() ? brief.waitingOnYou : '';
+  if (!waitingText) {
+    const waitingParts = [];
+    const plannedCamps = campaigns
+      .filter((c) => c && String(c.status || '').toLowerCase() === 'planned')
+      .slice(0, 3)
+      .map((c) => `${c.id} (${c.title})`);
+    if (plannedCamps.length > 0) {
+      waitingParts.push(`Launch approval (alwaysConfirmActions): ${plannedCamps.join(', ')}`);
+    }
+    const unwiredCamps = campaigns
+      .filter((c) => {
+        const a = c && c.attribution && typeof c.attribution === 'object' ? c.attribution : {};
+        return !a.wired || !String(a.utmCampaign || '').trim() || !String(a.primaryEvent || '').trim();
+      })
+      .slice(0, 3)
+      .map((c) => c.id);
+    if (unwiredCamps.length > 0) {
+      waitingParts.push(`MeasureUp attribution wiring needed: ${unwiredCamps.join(', ')}`);
+    }
+    if (unverifiedClaims.length > 0) {
+      waitingParts.push(`${unverifiedClaims.length} unverified claim(s) awaiting shipped evidence`);
+    }
+    waitingText = waitingParts.length > 0 ? waitingParts.join(' · ') : 'None — no pending confirmations';
+  }
+
+  let failedText = typeof brief.failed === 'string' && brief.failed.trim() ? brief.failed : '';
+  if (!failedText) {
+    const failures = [];
+    if (cfg) {
+      const proofErr = checkProofBackedClaims(cfg);
+      if (proofErr) failures.push(proofErr);
+      const attrErr = checkAttributionWired(cfg);
+      if (attrErr) failures.push(attrErr);
+      const copyLockErr = checkRegulatedCopyLock(cfg);
+      if (copyLockErr) failures.push(copyLockErr);
+    }
+    const stalled = campaigns
+      .filter((c) => c && ['paused', 'cut'].includes(String(c.status || '').toLowerCase()))
+      .slice(0, 3)
+      .map((c) => `${c.id}[${c.status}]`);
+    if (stalled.length > 0) failures.push(`Paused/cut: ${stalled.join(', ')}`);
+    failedText = failures.length > 0 ? failures.join(' · ') : 'None — all StoryTeller gates clear';
+  }
+
+  let costAttrText = typeof brief.costAttribution === 'string' && brief.costAttribution.trim() ? brief.costAttribution : '';
+  if (!costAttrText) {
+    const tierNote = sanitizeText(String(brief.modelTier || 'docsCopy/local for routine docs & digests; frontier for positioning'), 96);
+    const totalPaid = campaigns.reduce((sum, c) => sum + (Number(c && c.paidSpendUsd) || 0), 0);
+    const wiredCamps = campaigns.filter((c) => {
+      const a = c && c.attribution && typeof c.attribution === 'object' ? c.attribution : {};
+      return a.wired === true && Boolean(String(a.utmCampaign || '').trim()) && Boolean(String(a.primaryEvent || '').trim());
+    });
+    const attrSummary = wiredCamps.length > 0
+      ? wiredCamps
+          .slice(0, 2)
+          .map((c) => `${c.attribution.utmCampaign}->${c.attribution.primaryEvent}`)
+          .join(', ')
+      : 'unwired';
+    const costParts = [
+      `tiers=${tierNote}`,
+      `paid=$${Number.isInteger(totalPaid) ? totalPaid : totalPaid.toFixed(2)}`,
+      `attribution=${wiredCamps.length}/${campaigns.length} wired (${attrSummary})`,
+    ];
+    const vibes = options && options.vibes && typeof options.vibes === 'object' ? options.vibes : null;
+    if (vibes && vibes.present) {
+      costParts.push(`VIBES=$${vibes.costUsd} (${vibes.tokensTotal} tok)`);
+    }
+    costAttrText = costParts.join(' · ');
+  }
+
+  return [
+    '[STORYTELLER-DELTA-BRIEF]',
+    `Done: ${sanitizeText(doneText, 240)}`,
+    `Waiting on You: ${sanitizeText(waitingText, 240)}`,
+    `Failed: ${sanitizeText(failedText, 240)}`,
+    `Cost/Attribution: ${sanitizeText(costAttrText, 240)}`,
+  ].join('\n');
+}
+
 module.exports = {
   STORYTELLER_FILE,
   RAINMAKER_INBOX_FILE,
@@ -1448,4 +1552,5 @@ module.exports = {
   formatCampaignEnvelope,
   formatPushbackEnvelope,
   formatSyncEnvelope,
+  formatLaunchDeltaBrief,
 };

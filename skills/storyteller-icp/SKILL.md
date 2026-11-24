@@ -30,6 +30,7 @@ Walk Rungs 1–2 of the 5-Rung Narrative Cut Ladder and define four concrete fie
 2. **Acute Status-Quo Pain (`acutePain`):** State the concrete workflow failure, wasted spend, or silence they hit today. If no acute pain exists, stop and validate with `RainMaker`.
 3. **Displaced Alternative (`displacedAlternative`):** Name the exact habit, tool, or manual workaround they abandon when adopting this product.
 4. **5-Second Clarity Contrast (`secondsToClarity <= 5`):** Compress the entire product into one before/after sentence a cold buyer grasps in `<= 5` seconds. Delete feature-soup checklists and vague superlatives.
+5. **Cost-Shaped Reasoning Split:** Reserve frontier reasoning (`leadSpec`) for this core ICP & category-wedge breakthrough; once `positioningThesis` is locked in `.storyteller.json`, hand routine README edits, release notes, and PR descriptions down to Crew's fast/low-cost or local `docsCopy` tier.
 
 ## 3. `[CREW-PUSHBACK]` Trigger Rules
 

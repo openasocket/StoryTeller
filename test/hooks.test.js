@@ -773,6 +773,27 @@ test('hooks/ledger.js covers round-trip, shared:false relocation, lock-free inbo
   });
   assert.ok(syncEnv.startsWith('[CREW-SYNC id=SYNC-ST-01 from=storyteller to=cloutchaser,measureup,redline kind=campaign vv=12]'));
   assert.ok(syncEnv.includes('Topic: v0.1 Launch Alignment'));
+
+  // 4-part launch delta brief (Done · Waiting on You · Failed · Cost/Attribution) + strict censorship
+  const derivedBrief = ledger.formatLaunchDeltaBrief({}, ledger.readLedger(repo, env), { vibes });
+  assert.ok(derivedBrief.startsWith('[STORYTELLER-DELTA-BRIEF]\n'));
+  assert.match(derivedBrief, /^Done: /m);
+  assert.match(derivedBrief, /^Waiting on You: /m);
+  assert.match(derivedBrief, /^Failed: /m);
+  assert.match(derivedBrief, /^Cost\/Attribution: /m);
+  assert.ok(derivedBrief.includes('docsCopy/local'));
+  assert.ok(derivedBrief.includes('VIBES=$0.03 (2000 tok)'));
+
+  const sanitizedBrief = ledger.formatLaunchDeltaBrief({
+    done: 'Shipped docs without https://leak.example.com',
+    waitingOnYou: 'Confirm launch with founder@company.io',
+    failed: 'Blocked /Users/alice/secret.txt',
+    costAttribution: 'docsCopy tier $0.00 on 10.0.0.5',
+  });
+  assert.equal(sanitizedBrief.includes('https://leak.example.com'), false);
+  assert.equal(sanitizedBrief.includes('founder@company.io'), false);
+  assert.equal(sanitizedBrief.includes('/Users/alice/secret.txt'), false);
+  assert.equal(sanitizedBrief.includes('10.0.0.5'), false);
 });
 
 // ---------------------------------------------------------------------------
@@ -797,6 +818,9 @@ test('hooks/prompt.js parses and executes all StoryTeller slash commands & /stor
   assert.deepEqual(promptHook.parseCommand('/storyteller icp Founders | Silence | Hype'), { action: 'icp', value: 'Founders | Silence | Hype' });
   assert.deepEqual(promptHook.parseCommand('/storyteller claim Zero deps | package.json'), { action: 'claim', value: 'Zero deps | package.json' });
   assert.deepEqual(promptHook.parseCommand('/storyteller campaign Launch v1 | Proof wedge'), { action: 'campaign', value: 'Launch v1 | Proof wedge' });
+  assert.deepEqual(promptHook.parseCommand('/storyteller brief'), { action: 'brief', value: '' });
+  assert.deepEqual(promptHook.parseCommand('/storyteller delta Shipped README'), { action: 'brief', value: 'Shipped README' });
+  assert.deepEqual(promptHook.parseCommand('/storyteller digest'), { action: 'brief', value: '' });
   assert.deepEqual(promptHook.parseCommand('/storyteller pushback Run untracked ads'), { action: 'pushback', value: 'Run untracked ads' });
   assert.deepEqual(promptHook.parseCommand('/storyteller audit'), { action: 'audit' });
   assert.deepEqual(promptHook.parseCommand('/storyteller crew'), { action: 'crew' });
@@ -808,6 +832,12 @@ test('hooks/prompt.js parses and executes all StoryTeller slash commands & /stor
   assert.match(promptHook.handleSubcommand(promptHook.parseCommand('/storyteller icp Builders | Feature soup | Ads'), repo, env), /ICP segment ICP-01 saved/);
   assert.match(promptHook.handleSubcommand(promptHook.parseCommand('/storyteller claim Zero deps | package.json'), repo, env), /claim CLM-01 saved \[verified\]/);
   assert.match(promptHook.handleSubcommand(promptHook.parseCommand('/storyteller campaign Launch v1 | Proof wedge'), repo, env), /campaign CMP-01 saved/);
+  const briefOut = promptHook.handleSubcommand(promptHook.parseCommand('/storyteller brief'), repo, env);
+  assert.match(briefOut, /\[STORYTELLER-DELTA-BRIEF\]/);
+  assert.match(briefOut, /^Done: /m);
+  assert.match(briefOut, /^Waiting on You: /m);
+  assert.match(briefOut, /^Failed: /m);
+  assert.match(briefOut, /^Cost\/Attribution: /m);
   assert.match(promptHook.handleSubcommand(promptHook.parseCommand('/storyteller pushback Run untracked paid ads'), repo, env), /\[CREW-PUSHBACK id=PB-ST-01 from=storyteller severity=hard-block\]/);
   assert.match(promptHook.handleSubcommand(promptHook.parseCommand('/storyteller audit'), repo, env), /Proof-Backed Gate: PASS/);
   assert.match(promptHook.handleSubcommand(promptHook.parseCommand('/storyteller crew'), repo, env), /13-Persona Crew Status/);

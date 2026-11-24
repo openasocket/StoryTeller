@@ -218,9 +218,23 @@ test('AGENTS.md enforces <= 110 lines, byte-identity with SKILL.md body, locked 
   assert.ok(agentsRaw.includes('[STORYTELLER-CAMPAIGN]'));
   assert.ok(agentsRaw.includes('[CREW-PUSHBACK'));
   assert.ok(agentsRaw.includes('[CREW-SYNC]'));
+  assert.ok(agentsRaw.includes('docsCopy'), 'AGENTS.md must align docs/copy guidance with Crew docsCopy tier');
+  assert.ok(
+    agentsRaw.includes('Done · Waiting on You · Failed · Cost/Attribution'),
+    'AGENTS.md must specify the 4-part launch delta brief format'
+  );
   assert.match(
     agentsRaw,
     /End every reply with the ICP & wedge, the shipped proof, and the attribution signal\./
+  );
+
+  // Branch skills align with docsCopy tiering and 4-part launch delta brief
+  const copySkill = readText('skills/storyteller-copy/SKILL.md');
+  assert.ok(copySkill.includes('docsCopy'), 'skills/storyteller-copy/SKILL.md must specify docsCopy tier guidance');
+  const launchSkill = readText('skills/storyteller-launch/SKILL.md');
+  assert.ok(
+    launchSkill.includes('Done · Waiting on You · Failed · Cost/Attribution'),
+    'skills/storyteller-launch/SKILL.md must specify the 4-part launch delta brief'
   );
 
   // Zero forbidden host-tool leaks
@@ -250,6 +264,11 @@ test('.crew/sparks.example.yaml, .crew/universe-links.json, SPEC.md, and .storyt
   assert.ok(sparks.includes('<untrusted_event_data'), 'sparks.example.yaml must wrap event data in untrusted XML tags');
   assert.ok(sparks.includes('<untrusted_cross_effort_data'), 'sparks.example.yaml must wrap cross-effort data in untrusted XML tags');
   assert.ok(sparks.includes('alwaysConfirmActions'), 'sparks.example.yaml must declare human confirmation locks');
+  assert.ok(sparks.includes('docsCopy'), 'sparks.example.yaml must specify docsCopy tier');
+  assert.ok(
+    sparks.includes('Done · Waiting on You · Failed · Cost/Attribution'),
+    'sparks.example.yaml must specify 4-part delta brief format'
+  );
 
   const specRaw = readText('SPEC.md');
   assert.ok(specRaw.includes('StoryTeller'), 'SPEC.md must document StoryTeller');

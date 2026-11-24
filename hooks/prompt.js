@@ -7,6 +7,7 @@
 //   - "/storyteller icp [text]" views or appends an ICP segment in .storyteller.json.
 //   - "/storyteller claim [text]" views or appends a claimsRegistry entry in .storyteller.json.
 //   - "/storyteller campaign [text]" views or appends a campaign entry in .storyteller.json.
+//   - "/storyteller brief" emits the 4-part launch delta brief (Done · Waiting on You · Failed · Cost/Attribution).
 //   - "/storyteller pushback [text]" emits a canonical [CREW-PUSHBACK] executive card.
 //   - "/storyteller audit" runs Proof-Backed, Attribution-Wired, INV-DC-10 Copy Lock, and read-only VIBES checks.
 //   - "/storyteller crew" displays active 13-persona Crew peers and ensemble leader.
@@ -39,6 +40,7 @@ const {
   formatCrewContext,
   formatLedgerContext,
   formatPushbackEnvelope,
+  formatLaunchDeltaBrief,
 } = require('./ledger');
 const {
   inspectMemory,
@@ -116,6 +118,7 @@ function parseCommand(prompt) {
     if (sub === 'icp') return { action: 'icp', value: '' };
     if (sub === 'claim') return { action: 'claim', value: '' };
     if (sub === 'campaign') return { action: 'campaign', value: '' };
+    if (sub === 'brief' || sub === 'delta' || sub === 'digest') return { action: 'brief', value: '' };
     if (sub === 'pushback') return { action: 'pushback', value: '' };
     if (sub === 'audit') return { action: 'audit' };
     if (sub === 'crew') return { action: 'crew' };
@@ -132,6 +135,7 @@ function parseCommand(prompt) {
   if (sub === 'icp') return { action: 'icp', value: rest.slice(sub.length).trim() };
   if (sub === 'claim') return { action: 'claim', value: rest.slice(sub.length).trim() };
   if (sub === 'campaign') return { action: 'campaign', value: rest.slice(sub.length).trim() };
+  if (sub === 'brief' || sub === 'delta' || sub === 'digest') return { action: 'brief', value: rest.slice(sub.length).trim() };
   if (sub === 'pushback') return { action: 'pushback', value: rest.slice(sub.length).trim() };
   if (sub === 'audit') return { action: 'audit' };
   if (sub === 'crew') return { action: 'crew' };
@@ -248,6 +252,17 @@ function handleSubcommand(cmd, cwd = process.cwd(), env = process.env) {
       };
       const saved = writeLedger(cwd, { campaigns: [...existing, nextCamp] }, env);
       return `STORYTELLER campaign ${nextId} saved (${saved.shared ? '.storyteller.json, shared' : 'local'}): "${nextCamp.title}". Wire utmCampaign + primaryEvent with MeasureUp before launch.\n\n${formatLedgerContext(cwd, env)}`;
+    }
+
+    if (cmd.action === 'brief') {
+      const cfg = readLedger(cwd, env);
+      const vibes = readVibesSummary(cwd);
+      const brief = formatLaunchDeltaBrief(
+        cmd.value ? { done: cmd.value } : {},
+        cfg,
+        { vibes }
+      );
+      return `${brief}\n\n${formatLedgerContext(cwd, env)}`;
     }
 
     if (cmd.action === 'pushback') {
@@ -382,7 +397,7 @@ async function main() {
   if (cmd === 'unknown') {
     emitContext(
       'UserPromptSubmit',
-      `STORYTELLER: unknown command or level. Use lite, full, paranoid, off, persona nate|nora, thesis <text>, icp <text>, claim <text>, campaign <text>, pushback <text>, audit, crew, memory [inspect|pin|edit|forget|reset], or share on|off. Level stays ${current}.`
+      `STORYTELLER: unknown command or level. Use lite, full, paranoid, off, persona nate|nora, thesis <text>, icp <text>, claim <text>, campaign <text>, brief, pushback <text>, audit, crew, memory [inspect|pin|edit|forget|reset], or share on|off. Level stays ${current}.`
     );
     return;
   }

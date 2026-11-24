@@ -174,9 +174,11 @@ const CREW_PIPELINE_ORDER = [
 
 ---
 
-## 7. Wire Envelopes & Crew Spark (`✦`) Opt-In Automation
+## 7. Wire Envelopes, Cost-Shaped Tiering, 4-Part Delta Brief & Crew Spark (`✦`) Opt-In Automation
 
-- **Wire Envelopes (`hooks/ledger.js`):** `[STORYTELLER-CAMPAIGN]`, `[CREW-PUSHBACK id=... from=storyteller severity=critical|strategic|hard-block]`, and `[CREW-SYNC id=... from=storyteller to=... kind=decision|campaign|canon vv=...]`.
+- **Wire Envelopes (`hooks/ledger.js`):** `[STORYTELLER-CAMPAIGN]`, `[CREW-PUSHBACK id=... from=storyteller severity=critical|strategic|hard-block]`, `[CREW-SYNC id=... from=storyteller to=... kind=decision|campaign|canon vv=...]`, and `[STORYTELLER-DELTA-BRIEF]` (`formatLaunchDeltaBrief`, exposed via `/storyteller brief`).
+- **Cost-Shaped Model Tiering (`docsCopy` vs. `leadSpec` / `opsChecksAndTriage`):** Routine README edits, changelogs, release notes, PR text, and draft iterations route to Crew's fast/low-cost or local `docsCopy` tier; deterministic pre-filters and standing launch digests run at `$0` (`opsChecksAndTriage`); frontier reasoning (`leadSpec`) is reserved strictly for core brand narrative, ICP wedge, and positioning breakthroughs.
+- **4-Part Launch Delta Brief:** Standing launch/campaign digests strictly follow `Done · Waiting on You · Failed · Cost/Attribution`, censored via `sanitizeText`.
 - **Crew Spark (`✦`) Opt-In Template:** Repository ships `.crew/sparks.example.yaml` (not an active `.crew/sparks.yaml`) so sample automations never auto-fire unexpectedly. Users copy `.crew/sparks.example.yaml` to `.crew/sparks.yaml` to enable `crew spark` automations; `hooks/ledger.js` `resolveSparkConfigPath` reads `.crew/sparks.yaml` first with read-only `.maestro/cue.yaml` fallback.
 
 ---

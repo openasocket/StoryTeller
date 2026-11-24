@@ -74,6 +74,20 @@ Impact: <cross-team alignment summary>
 Action: <peer next step or .storyteller.json campaign ID>
 ```
 
+## 4. Standing 4-Part Launch Delta Brief (`Done · Waiting on You · Failed · Cost/Attribution`)
+
+Keep standing launch, release, and campaign digests delta-only, scannable in `<= 5` seconds, and strictly formatted in four parts (generated on Crew's `$0` local/deterministic `opsChecksAndTriage` or fast/low-cost `docsCopy` tier—never burning frontier tokens on routine status summaries):
+
+```text
+[STORYTELLER-DELTA-BRIEF]
+Done: <shipped surfaces, verified CLM-XX claims, and published organic/SEO milestones since last brief>
+Waiting on You: <pending human confirmations (alwaysConfirmActions), paid spend sign-offs, or ICP decisions>
+Failed: <blocked claims, unwired attribution, INV-DC-10 pushbacks, or stalled funnel channels>
+Cost/Attribution: <tier mix (docsCopy/local vs. frontier), paid spend vs. cap, utm_campaign -> primary_event conversion signal>
+```
+
+Log any thin-brief autonomous positioning or channel call in 1 reversible line in `DECISIONS.md` and surface it under `Done` or `Waiting on You` in the next delta brief.
+
 End every reply with the mandatory 3-line StoryTeller footer:
 
 ```text
