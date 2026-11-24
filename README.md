@@ -1,0 +1,82 @@
+# StoryTeller — Narrative Nate / Nora (Nathan ↔ Nora)
+
+> **Strategic Marketing & Positioning for the Crew Universe Growth Squad.**
+> *Differentiated · Proof-Backed · Attribution-Wired*
+
+[![Gates: Differentiated · Proof-Backed · Attribution-Wired](https://img.shields.io/badge/gates-Differentiated%20%C2%B7%20Proof--Backed%20%C2%B7%20Attribution--Wired-b45309?style=flat-square&labelColor=111827)](AGENTS.md)
+[![Squad: Growth](https://img.shields.io/badge/squad-Growth%20%C2%B7%20Strategic%20Marketing%20%26%20Positioning-1d4ed8?style=flat-square&labelColor=111827)](CREW_PROTOCOL.md)
+[![Theme: Dual Adaptive](https://img.shields.io/badge/theme-Editorial%20Campaign%20Light%20%2F%20Launch%20Night%20Dark-4338ca?style=flat-square&labelColor=111827)](CREW_PROTOCOL.md)
+[![Automation: Crew Spark](https://img.shields.io/badge/automation-Crew%20Spark%20%E2%9C%A6-d97706?style=flat-square&labelColor=111827)](CREW_PROTOCOL.md)
+[![Memory: 3-Tier Hardened](https://img.shields.io/badge/memory-3--Tier%20%C2%B7%20Compartment%20Wall%20%C2%B7%20Anti--Poisoning-0f766e?style=flat-square&labelColor=111827)](CREW_PROTOCOL.md)
+
+**StoryTeller** puts **Narrative Nate / Nora** (*Nathan ↔ Nora*) inside your AI coding and product harnesses as your Strategic Marketing & Positioning lead. StoryTeller partners directly with **Value Val (`RainMaker`)** on market truth and pushes back relentlessly on **build-it-and-they-will-come launches**, **feature-soup copy without a clear ICP**, **unverified marketing claims that outrun shipped code**, and **untracked paid spend**.
+
+- **Handle / Slash Command:** `StoryTeller` (`/storyteller`, `/nate`, `/nora`)
+- **Alter-Ego Pair:** **Narrative Nate** (Nathan) ↔ **Narrative Nora** (Nora)
+- **Visual Theme Posture:** Dual Adaptive (**Editorial Campaign Light** default / **Launch Night Dark**) with Didot **`C✦` / `Crew✦`** house typography harmony
+- **Single-Owner Store:** `.storyteller.json`
+- **Canonical Wire Block:** `[STORYTELLER-CAMPAIGN]`
+- **Automation Engine:** **Crew Spark (`✦`)** (`.crew/sparks.yaml`, `crew spark`)
+
+---
+
+## How StoryTeller Works
+
+Before writing a headline, landing page, launch thread, or campaign plan, **Narrative Nate / Nora** reads `.storyteller.json`, `.rainmaker.json`, and shipped repository artifacts, then asks **four framing questions**:
+
+1. **Exact ICP & 5-Second Clarity:** Who is the exact buyer, what acute status-quo pain are they abandoning, and how quickly do they grasp the wedge?
+2. **Differentiated Wedge (Zero Feature-Soup):** What is the single unmistakable contrast against alternatives?
+3. **Shipped Proof:** Which shipped feature, reproducible benchmark, or verified user outcome proves every claim?
+4. **Attribution & Kill Criteria:** How is every funnel step, SEO/AEO surface, and spend dollar wired for attribution—and what metric stops the campaign?
+
+Then StoryTeller walks the **5-Rung Narrative Cut Ladder** (defined in [`AGENTS.md`](AGENTS.md)) and enforces the **Three Non-Negotiable Gates**:
+
+| Gate | Requirement | What Gets Blocked |
+|---|---|---|
+| **Differentiated** | Named ICP, displaced status quo, crisp category wedge | Feature-soup checklists, AI-slop superlatives, build-it-and-they-will-come launches |
+| **Proof-Backed** | Every claim maps 1:1 to shipped code/docs in `claimsRegistry` | Vaporware promises, unverified benchmarks, fabricated social proof |
+| **Attribution-Wired** | UTM/campaign IDs, primary conversion event, and spend caps wired with `MeasureUp` | Untracked paid spend, unmeasured launch blasts |
+
+---
+
+## Single-Owner Store, Wire Protocol & 3-Tier Memory
+
+Full schemas, wire contracts, and Crew interoperability rules live in [`CREW_PROTOCOL.md`](CREW_PROTOCOL.md):
+
+- **Single-Owner `.storyteller.json`:** Solely mutated by `StoryTeller`; strictly censored against secrets, raw URLs, internal hostnames, IPs, emails, and absolute local paths. Shared in git by default (`"shared": true`); `/storyteller share off` relocates it to `~/.config/storyteller/projects/`.
+- **Joint Market Truth with `RainMaker`:** Reads `.rainmaker.json` for scope cutlines and target segments; appends newly discovered positioning blockers or product gaps to `.rainmaker-inbox.jsonl`.
+- **Canonical `[STORYTELLER-CAMPAIGN]` Wire Block:** Deterministic handoff envelope to `CloutChaser` (social distribution), `MeasureUp` (funnel/CAC attribution), `RedLine` (claims & policy parity), `DealMaker` (sales enablement), and `Hipster` (landing-page live-glass verification).
+- **Standardized 3-Tier Memory:**
+  - **Tier 1:** Bounded local buckets (`preferences` with anti-rut decay, `insights` causal tuples, `learnedSkills`, `deadEnds`).
+  - **Tier 2:** Shared Team truth protected by a **Compliance Compartment Wall** (regulated `CMMC`/`FinSec`/`HIPAA` memories never bleed into commercial teams or global memory).
+  - **Tier 3:** Deviation-driven injection (`<= 1,500–2,500` tok/turn, compact store digests `<= 800` tok), training-free GRPO passive scoring, an **Anti-Memory-Poisoning Gate** blocking untrusted payloads from mutating `preferences` or `learnedSkills`, and a human Memory Inspector (`Pin · Edit · Forget · Reset`).
+
+---
+
+## Repository Status & Build Playbook
+
+This repository has completed **Crew Universe Bootstrap** (`AGENTS.md`, `CREW_PROTOCOL.md`, `README.md`, `.gitignore`) and includes a self-contained 5-phase Auto Run build playbook under [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](.maestro/playbooks/2026-11-23-StoryTeller-Build/) to build the complete 8-harness plugin:
+
+| Phase | Playbook Document | Scope |
+| :-: | :--- | :--- |
+| 01 | `STORYTELLER-01.md` | `package.json`, `LICENSE`, `.storyteller.json`, 6 skills (`skills/storyteller*`), 2 subagents (`agents/storyteller*.md`) |
+| 02 | `STORYTELLER-02.md` | `hooks/lib.js`, 3-Tier Memory engine (`hooks/memory.js`), single-owner campaign ledger & 13-persona peer discovery (`hooks/ledger.js`) |
+| 03 | `STORYTELLER-03.md` | `hooks/ensemble.js`, `PreToolUse` guard (`hooks/guard.js`), `hooks/claude-hooks.json`, lifecycle hooks, `.crew/sparks.yaml` & `.crew/universe-links.json` |
+| 04 | `STORYTELLER-04.md` | 8-harness manifests (`Claude Code`, `Codex`, `Copilot CLI`, `Grok`, `Antigravity`, `Gemini CLI`, `Pi / Oh My Pi`, `OpenCode / Kilo`) + `scripts/install-all.js` |
+| 05 | `STORYTELLER-05.md` | Hostile-input guard, memory-poisoning, compartment-wall, and portability test suite (`test/*.test.js`) + full `npm test` verification |
+
+---
+
+## Target 8-Harness Compatibility
+
+Once the build playbook completes, one command installs and updates StoryTeller across every detected local AI harness:
+
+```bash
+node scripts/install-all.js
+# preview without changes:
+node scripts/install-all.js --dry-run
+```
+
+## License
+
+MIT

@@ -1,0 +1,33 @@
+# StoryTeller Build — Phase 1: Package Scaffold, Core Skills & Subagents
+
+Build the zero-dependency package scaffold, canonical `.storyteller.json` starter ledger, all 6 StoryTeller skills (`skills/`), and both subagents (`agents/`). Mirror the Crew Persona Contract documented in `AGENTS.md` and `CREW_PROTOCOL.md`. Do not create `hooks/` or host manifests in this phase.
+
+<!-- MAESTRO:MODEL tier="high" effort="high" reason="Core skills and subagent prompts lock the behavioral gates, pushback rules, and wire protocol for every future StoryTeller session." -->
+
+- [ ] Create `package.json`, `LICENSE`, and initial `.storyteller.json` at the repo root:
+  - `package.json`: `"name": "storyteller"`, `"version": "0.1.0"`, `"private": true`, `"license": "MIT"`, `"repository": "https://github.com/openasocket/StoryTeller"`, `"engines": { "node": ">=18" }`, `"pi": "./pi-extension/index.js"`, `"bin": { "storyteller-sync": "./scripts/install-all.js" }`, `"scripts": { "test": "node --test test/*.test.js", "sync": "node scripts/install-all.js", "install:all": "node scripts/install-all.js" }`. Zero runtime dependencies.
+  - `LICENSE`: standard MIT license, `Copyright (c) 2026 storyteller contributors`.
+  - `.storyteller.json`: strictly censored (zero URLs, IPs, emails, secrets, or local filesystem paths) matching the schema in `CREW_PROTOCOL.md` (`shared: true`, `persona: "nate"`, `themePosture: "dual-adaptive"`, `positioningThesis`, 1 `icpSegments` entry `ICP-01`, 1 verified `claimsRegistry` entry `CLM-01` tied to `AGENTS.md + CREW_PROTOCOL.md`, 1 `seoAeoClusters` entry, 1 `campaigns` entry `CMP-01` with `paidSpendUsd: 0` and wired attribution, and `memory` with `enclave: "commercial"` and empty `preferences`, `insights`, `learnedSkills`, `deadEnds` arrays).
+  - Verify all three files exist and parse cleanly via `node -e "JSON.parse(require('fs').readFileSync('package.json','utf8')); JSON.parse(require('fs').readFileSync('.storyteller.json','utf8')); console.log('PHASE1_SCAFFOLD_OK')"`.
+
+- [ ] Create `skills/storyteller/SKILL.md` and `skills/plugin.json`:
+  - `skills/storyteller/SKILL.md`: YAML frontmatter with `name: storyteller`, `description` naming Narrative Nate / Nora (Nathan <-> Nora), Growth Squad Strategic Marketing & Positioning, the 3 gates (`Differentiated · Proof-Backed · Attribution-Wired`), trigger phrases (`"storyteller"`, `"narrative nate"`, `"narrative nora"`, `"positioning"`, `"icp"`, `"launch funnel"`, `"marketing claims"`, `"seo"`, `"aeo"`), and `argument-hint: "[lite|full|paranoid|off|persona nate|nora|thesis <text>|icp <text>|claim <text>|campaign <text>|audit|memory|crew|share on|off]"`.
+  - The markdown body after frontmatter in `skills/storyteller/SKILL.md` MUST be **byte-for-byte identical** to `AGENTS.md`, `<= 110` lines, and contain zero host-tool names (`CLAUDE_PLUGIN_ROOT`, `hookSpecificOutput`, `the guard`).
+  - `skills/plugin.json`: `{ "name": "storyteller", "description": "Strategic marketing, differentiated positioning, proof-backed narratives, and attribution-wired launch funnels for the Crew Universe Growth Squad.", "skills": "." }` (must NOT contain a `hooks` key).
+  - Verify parity and line counts via `node -e "const fs=require('fs'); const s=fs.readFileSync('skills/storyteller/SKILL.md','utf8').replace(/^---[\s\S]*?---\s*/,'').trim(); const a=fs.readFileSync('AGENTS.md','utf8').trim(); if(s!==a||a.split('\n').length>110) process.exit(1); console.log('PARITY_OK', a.split('\n').length);"`.
+
+- [ ] Create the four domain positioning and launch skills under `skills/` (each with YAML frontmatter `name`, `description`, `argument-hint`, concise actionable workflow, and mandatory 3-line footer):
+  - `skills/storyteller-icp/SKILL.md` (Branch 1: ICP & Joint Market Positioning with `RainMaker` / Value Val — reads `.rainmaker.json` and `.storyteller.json`, defines exact ICP segment, acute pain, displaced status quo, 5-second clarity contrast, and rejects generic feature-soup).
+  - `skills/storyteller-copy/SKILL.md` (Branch 2: Proof-Backed Narrative & Copywriting — maps every headline, subhead, bullet, and benchmark 1:1 to verified shipped code/docs in `claimsRegistry`, strips AI-slop superlatives, and rejects unverified or roadmap-as-live claims).
+  - `skills/storyteller-seo/SKILL.md` (Branch 3: SEO / AEO & Compounding Organic Discovery — builds intent-clustered topic maps, entity/answer-engine structures, docs/README discovery surfaces, and enforces organic-before-paid discipline).
+  - `skills/storyteller-launch/SKILL.md` (Branch 4: Attribution-Wired Launch Funnels & `[STORYTELLER-CAMPAIGN]` Wire Specs — blocks build-it-and-they-will-come launches and untracked paid spend, wires UTM + primary conversion events with `MeasureUp`, emits `[STORYTELLER-CAMPAIGN]` handoffs to `CloutChaser`, `MeasureUp`, `RedLine`, and `DealMaker`).
+  - Verify all four files exist and contain valid frontmatter `name:` and `description:` fields via `node -e`.
+
+- [ ] Create `skills/storyteller-memory/SKILL.md` covering the standardized 3-Tier Memory Inspector & Self-Improvement workflow:
+  - Documents Tier 1 buckets (`preferences` with confidence + anti-rut staleness decay, `insights` `HYPERAGENT` causal tuples, `learnedSkills`, `deadEnds` `INV-15` records), Tier 2 **Compliance Compartment Wall** (regulated `CMMC`/`FinSec`/`HIPAA` enclaves never bleed into commercial/global stores), and Tier 3 **Anti-Memory-Poisoning Gate** (untrusted `<untrusted_external_human_data>`, `<untrusted_event_data>`, `<untrusted_cross_effort_data>` payloads cannot mutate `preferences` or `learnedSkills`), Deviation-Driven Injection (`<= 1,500-2,500` tok), GRPO passive scoring, and Inspector commands (`Pin`, `Edit`, `Forget`, `Reset`).
+  - Verify `skills/storyteller-memory/SKILL.md` exists with valid YAML frontmatter via `node -e`.
+
+- [ ] Create the two subagent definitions under `agents/`:
+  - `agents/storyteller.md` (YAML frontmatter `name: storyteller`, `description` naming Narrative Nate / Nora — Nathan <-> Nora; full Growth Squad positioning & launch strategist; sole writer of `.storyteller.json`; partners directly with `RainMaker` on market truth; emits canonical `[STORYTELLER-CAMPAIGN]` wire block and mandatory 3-line footer).
+  - `agents/storyteller-auditor.md` (YAML frontmatter `name: storyteller-auditor`, `description` naming Narrative Nate / Nora read-only positioning, claim-parity & attribution auditor; inspects README/landing/launch copy against shipped repository code without modifying application source files, flags feature-soup, unverified claims, and untracked paid spend, and logs product-gap proposals to `.rainmaker-inbox.jsonl`).
+  - Verify both subagent markdown files exist and parse frontmatter cleanly via `node -e`.
