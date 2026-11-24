@@ -16,7 +16,7 @@
 - **Visual Theme Posture:** Dual Adaptive (**Editorial Campaign Light** default / **Launch Night Dark**) with Didot **`C✦` / `Crew✦`** house typography harmony and vendored `assets/` for both alter-egos
 - **Single-Owner Store:** `.storyteller.json` (read-only on `.crew.json` & `.ai-audit/` VIBES provenance)
 - **Wire Envelopes:** `[STORYTELLER-CAMPAIGN]`, `[CREW-PUSHBACK]`, and `[CREW-SYNC]`
-- **Automation Engine:** **Crew Spark (`✦`)** (`.crew/sparks.yaml`, `crew spark`, with optional `.maestro/cue.yaml` read-fallback compatibility)
+- **Automation Engine:** **Crew Spark (`✦`)** (copy `.crew/sparks.example.yaml` to `.crew/sparks.yaml` for `crew spark`, with optional `.maestro/cue.yaml` read-fallback compatibility)
 
 ---
 
@@ -58,13 +58,13 @@ Full schemas, exact 13-persona `CREW_PIPELINE_ORDER`, wire contracts, and Crew i
 
 ## Repository Status (Shipped & Verified v0.1.0)
 
-All 5 build phases under [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](.maestro/playbooks/2026-11-23-StoryTeller-Build/) are **complete and verified** (`npm test` passes 26/26 zero-dependency `node:test` suites across `test/portable.test.js`, `test/memory.test.js`, and `test/hooks.test.js`):
+All 5 build phases under [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](.maestro/playbooks/2026-11-23-StoryTeller-Build/) are **complete and verified** (`npm test` passes 28/28 zero-dependency `node:test` suites across `test/portable.test.js`, `test/memory.test.js`, and `test/hooks.test.js`):
 
 | Phase | Playbook Document | Status | Shipped Scope |
 | :-: | :--- | :-: | :--- |
 | 01 | `STORYTELLER-01.md` | ✅ Shipped | `package.json`, `LICENSE`, `.storyteller.json`, 6 skills (`skills/storyteller*`), `skills/plugin.json`, 2 subagents (`agents/storyteller*.md`) |
 | 02 | `STORYTELLER-02.md` | ✅ Shipped | `hooks/lib.js`, unified `$CREW_CONFIG_DIR` 3-Tier Memory & GRPO engine (`hooks/memory.js`), single-owner campaign ledger, `[CREW-PUSHBACK]`/`[CREW-SYNC]`/`[STORYTELLER-CAMPAIGN]` envelopes, VIBES read-only & 13-persona peer discovery (`hooks/ledger.js`) |
-| 03 | `STORYTELLER-03.md` | ✅ Shipped | 13-persona `hooks/ensemble.js`, `PreToolUse` guard (`hooks/guard.js`), `hooks/claude-hooks.json`, lifecycle hooks (`hooks/session-start.js`, `hooks/subagent-start.js`, `hooks/prompt.js`) + `/storyteller-memory` Inspector, `.crew/sparks.yaml` (with `.maestro/cue.yaml` read-fallback compat) & `.crew/universe-links.json` |
+| 03 | `STORYTELLER-03.md` | ✅ Shipped | 13-persona `hooks/ensemble.js`, `PreToolUse` guard (`hooks/guard.js`), `hooks/claude-hooks.json`, lifecycle hooks (`hooks/session-start.js`, `hooks/subagent-start.js`, `hooks/prompt.js`) + `/storyteller-memory` Inspector, `.crew/sparks.example.yaml` opt-in template (with `.maestro/cue.yaml` read-fallback compat) & `.crew/universe-links.json` |
 | 04 | `STORYTELLER-04.md` | ✅ Shipped | All 8 harness manifests, Dual Adaptive vendored `assets/` (`nate` & `nora`, light & dark) + `scripts/build-assets.mjs`, native Pi & OpenCode extensions, and hardened hermetic `scripts/install-all.js` |
 | 05 | `STORYTELLER-05.md` | ✅ Shipped | Hostile-input `node:test` suites (`test/portable.test.js`, `test/memory.test.js`, `test/hooks.test.js`) + full `npm test` and `--dry-run --json` verification |
 

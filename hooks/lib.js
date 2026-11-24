@@ -309,7 +309,7 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
   const label = personaLabel(persona);
   return (
     `STORYTELLER MODE ACTIVE (${label}), level: ${normalizedLevel}. ` +
-    'Switch with /storyteller, /nate, /nathan, /nora, $storyteller, or @storyteller, then lite, full, paranoid, or off.\n\n' +
+    'Switch: /storyteller|/nate|/nora [lite|full|paranoid|off].\n\n' +
     body.trim()
   );
 }
