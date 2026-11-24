@@ -8,6 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createHash } = require('crypto');
+const { detectCrewEnsemble, formatEnsembleRules } = require('./ensemble');
 
 const LEVELS = ['lite', 'full', 'paranoid'];
 const DEFAULT_LEVEL = 'full';
@@ -16,20 +17,6 @@ const DEFAULT_PERSONA = 'nate';
 const MAX_INPUT = 4 * 1024 * 1024;
 
 let atomicNonce = 0;
-let cachedEnsemble = null;
-
-function loadEnsemble() {
-  if (cachedEnsemble) return cachedEnsemble;
-  try {
-    cachedEnsemble = require('./ensemble');
-    return cachedEnsemble;
-  } catch (err) {
-    if (err && (err.code === 'MODULE_NOT_FOUND' || String(err.message || '').includes('./ensemble'))) {
-      return null;
-    }
-    throw err;
-  }
-}
 
 function normalizeLevel(value) {
   const v = String(value || '').trim().toLowerCase();
@@ -325,31 +312,6 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
     'Switch with /storyteller, /nate, /nathan, /nora, $storyteller, or @storyteller, then lite, full, paranoid, or off.\n\n' +
     body.trim()
   );
-}
-
-function detectCrewEnsemble(selfId = 'storyteller', cwd = process.cwd(), env = process.env) {
-  const mod = loadEnsemble();
-  if (mod && typeof mod.detectCrewEnsemble === 'function') {
-    return mod.detectCrewEnsemble(selfId, cwd, env);
-  }
-  const id = String(selfId || 'storyteller').trim().toLowerCase() || 'storyteller';
-  return {
-    selfId: id,
-    peers: [id],
-    peerCount: 1,
-    isEnsemble: false,
-    isEnsembleLeader: true,
-    leader: id,
-    order: [id],
-  };
-}
-
-function formatEnsembleRules(rawRulesText, ensembleInfo) {
-  const mod = loadEnsemble();
-  if (mod && typeof mod.formatEnsembleRules === 'function') {
-    return mod.formatEnsembleRules(rawRulesText, ensembleInfo);
-  }
-  return String(rawRulesText || '');
 }
 
 module.exports = {

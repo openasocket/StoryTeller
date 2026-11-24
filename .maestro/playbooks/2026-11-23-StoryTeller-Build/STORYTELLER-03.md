@@ -4,7 +4,7 @@ Wire StoryTeller's exact 13-persona ensemble coexistence helper, fail-closed `Pr
 
 <!-- MAESTRO:MODEL tier="high" effort="high" reason="PreToolUse guard enforces secret blocking, VIBES and .crew.json write-protection, single-owner store isolation, Compliance Compartment Wall, Anti-Memory-Poisoning Gate, and Proof-Backed / Attribution-Wired launch gates." -->
 
-- [ ] Create `hooks/ensemble.js` for exact 13-Persona Crew Universe coexistence:
+- [x] Create `hooks/ensemble.js` for exact 13-Persona Crew Universe coexistence:
   - Define the EXACT canonical `CREW_PIPELINE_ORDER` from `CREW_PROTOCOL.md`:
     `['headhoncho', 'rainmaker', 'propellerhead', 'neckbeard', 'hipster', 'edgelord', 'infrasmith', 'storyteller', 'cloutchaser', 'userchamp', 'redline', 'measureup', 'dealmaker']`
     and matching `CREW_STORE_FILES` mapping each ID to `.<id>.json`.
@@ -12,6 +12,7 @@ Wire StoryTeller's exact 13-persona ensemble coexistence helper, fail-closed `Pr
   - Implement `formatEnsembleRules(rawRulesText, ensembleInfo)` that adapts `"End every reply with ..."` into domain-routed Ensemble mode when 2+ peers are installed and emits `[13-Persona Crew Ensemble Active: <peers>]` only when `isEnsembleLeader === true` so installed personas never split-brain or stack competing reply footers.
   - Ensure `hooks/lib.js` cleanly exports `detectCrewEnsemble` and `formatEnsembleRules` from `./ensemble`.
   - Verify canonical 13-persona order and leader election via `node -e "const assert=require('assert'); const e=require('./hooks/ensemble'); assert.deepStrictEqual(e.CREW_PIPELINE_ORDER, ['headhoncho','rainmaker','propellerhead','neckbeard','hipster','edgelord','infrasmith','storyteller','cloutchaser','userchamp','redline','measureup','dealmaker']); const solo=e.detectCrewEnsemble('storyteller', process.cwd(), {CREW_SOLO_PERSONA:'storyteller'}); if(solo.isEnsemble||!solo.isEnsembleLeader) process.exit(1); console.log('ENSEMBLE_13_OK');"`.
+  - _Completed: Created `hooks/ensemble.js` with canonical 13-persona `CREW_PIPELINE_ORDER`, matching `CREW_STORE_FILES`, `detectCrewEnsemble` across all 9 harness/store discovery paths + `CREW_SOLO_PERSONA` override, and `formatEnsembleRules` domain-routed footer adaptation; wired direct exports in `hooks/lib.js` and verified `ENSEMBLE_13_OK`._
 
 - [ ] Create `hooks/guard.js` and `hooks/claude-hooks.json` (do NOT create `hooks/hooks.json`):
   - `hooks/guard.js` inspects `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, and `Bash` tool calls (`STORYTELLER_GUARD=0` disables):
