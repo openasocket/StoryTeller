@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "projectSlug": "storyteller",
+  "teamGroup": "THE CREW",
+  "role": "growth-marketing-positioning",
+  "canonicalAgentName": "StoryTeller-AntiGravity",
+  "harness": "antigravity",
+  "upstreamDeps": [
+    "crew-app",
+    "rainmaker"
+  ],
+  "downstreamSubscribers": [
+    "cloutchaser",
+    "measureup",
+    "redline",
+    "dealmaker",
+    "hipster"
+  ],
+  "canonContracts": [
+    "brand-typography-didot",
+    "crew-wire-protocol-v1",
+    "crew-3tier-memory-v1",
+    "crew-spark-v1"
+  ]
+}
