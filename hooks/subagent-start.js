@@ -35,6 +35,7 @@ const { selectMemoryForTurn } = require('./memory');
   try {
     const digest = formatLedgerContext(cwd, process.env, {
       includeCrewPeers: ensembleInfo.isEnsembleLeader,
+      omitEmpty: true,
     });
     if (digest) text += '\n\n' + digest;
   } catch { /* best-effort */ }
@@ -51,7 +52,15 @@ const { selectMemoryForTurn } = require('./memory');
       task: input.prompt || (cfg && cfg.positioningThesis) || '',
       icp: primaryIcp,
     });
-    if (mem && mem.text) text += '\n\n' + mem.text;
+    const hasCanon = Boolean(
+      mem &&
+        mem.canon &&
+        (mem.canon.positioningThesis ||
+          (Array.isArray(mem.canon.complianceFloor) && mem.canon.complianceFloor.length > 0))
+    );
+    if (mem && mem.text && ((Array.isArray(mem.selected) && mem.selected.length > 0) || hasCanon)) {
+      text += '\n\n' + mem.text;
+    }
   } catch { /* best-effort */ }
 
   emitContext('SubagentStart', text);

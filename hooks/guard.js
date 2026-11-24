@@ -20,6 +20,11 @@ const {
   CREW_PEER_FILES,
   SENSITIVE_TEXT,
   REGULATED_COPY_LOCK_RE,
+  stripInvisibleChars,
+  normalizeUnicode,
+  decodeJsonEscapes,
+  buildInspectionViews,
+  findSensitiveMatch,
   checkStorytellerJson,
   checkCrewStoreJson,
 } = require('./ledger');
@@ -33,13 +38,13 @@ const {
 const SECRETS = [
   ['private key', /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/],
   ['AWS access key', /\b(?:AKIA|ASIA)(?![A-Z0-9]*EXAMPLE)[A-Z0-9]{16}\b/],
-  ['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b/],
+  ['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/],
   ['Slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
-  ['Stripe live key', /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}/],
+  ['Stripe live key', /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}/],
   ['Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/],
-  ['Anthropic API key', /\bsk-ant-[A-Za-z0-9_-]{20,}/],
-  ['OpenAI API key', /\bsk-(?:proj-[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]*T3BlbkFJ[A-Za-z0-9_-]+)/],
-  ['npm token', /\bnpm_[A-Za-z0-9]{36}\b/],
+  ['Anthropic API key', /\bsk-ant-[A-Za-z0-9_-]{16,}/],
+  ['OpenAI API key', /\bsk-(?:(?:proj|svcacct)-)?[A-Za-z0-9_-]{20,}/],
+  ['npm token', /\bnpm_[A-Za-z0-9]{20,}\b/],
 ];
 
 const GENERIC_SECRET =
@@ -67,15 +72,13 @@ const UNSAFE_SHELL = [
   ['skipping git hooks', /\bgit\s+(?:commit|push)\b[^\n;&|]*\s--no-verify\b/],
 ];
 
-const VIBES_IMMUTABLE_PATH =
-  /(?:^|\/)\.ai-audit\/(?:manifest\.json|annotations\.jsonl|audit\.db[^/]*|\.session_state\.json|\.pending[^/]*|(?:blobs|attestations|incidents|evidence|wal)(?:\/|$))/;
-
+// Fail-closed immutable VIBES (.ai-audit/) & .crew.json Bash mutation detectors:
+// blocks ALL writes/edits/deletions targeting ANY path under .ai-audit/ (not a hardcoded filename allowlist).
 const VIBES_TAMPER_SHELL =
-  /\b(?:rm|rmdir|unlink|mv|cp|truncate|dd|shred|tee|chmod|chown|touch)\b[^\n;&|]*\.ai-audit(?:\/(?:manifest\.json|annotations\.jsonl|audit\.db[^/\s;&|"'`]*|\.session_state\.json|\.pending[^/\s;&|"'`]*|blobs|attestations|incidents|evidence|wal)(?:\/[^\s;&|"'`]*)?)?(?=\s|$|[;&|"'`])|(?:>|>>)\s*['"]?[^\s;&|'"]*\.ai-audit\/(?:manifest\.json|annotations\.jsonl|audit\.db[^/\s;&|"'`]*|\.session_state\.json|\.pending[^/\s;&|"'`]*|(?:blobs|attestations|incidents|evidence|wal)(?:\/[^\s;&|"'`]*)?)\b|\b(?:sed|perl)\b[^\n;&|]*\s-i\b[^\n;&|]*\.ai-audit\//;
+  /\b(?:rm|rmdir|unlink|mv|cp|truncate|dd|shred|tee|chmod|chown|chattr|touch|install|ln|sponge)\b[^\n;&|]*(?:^|[\s/'":`])\.ai-audit(?:\/[^\s;&|"'`]*)?(?=\s|$|[;&|"'`:.])|(?:>|>>|>\|)\s*['"]?[^\s;&|'"]*\.ai-audit(?:\/[^\s;&|'"]*)?|\b(?:sed|perl|ruby)\b[^\n;&|]*(?:\s-i|\s--in-place)\b[^\n;&|]*\.ai-audit(?:\/[^\s;&|"'`]*)?|\bgit\s+(?:rm|mv|clean|checkout|restore)\b[^\n;&|]*\.ai-audit(?:\/[^\s;&|"'`]*)?|\b(?:writeFile(?:Sync)?|appendFile(?:Sync)?|unlink(?:Sync)?|rm(?:Sync)?|rmdir(?:Sync)?|rename(?:Sync)?|truncate(?:Sync)?|createWriteStream|shutil\.rmtree|os\.remove|os\.unlink|os\.rename|write_text|write_bytes)\b[^\n]*\.ai-audit/i;
 
-const CREW_CONTROL_PATH = /(?:^|\/)\.crew\.json$/;
 const CREW_CONTROL_SHELL =
-  /\b(?:rm|rmdir|unlink|mv|cp|truncate|dd|shred|tee|chmod|chown|touch)\b[^\n;&|]*(?:^|[\s/'"])\.crew\.json(?=\s|$|[;&|"'`])|(?:>|>>)\s*['"]?[^\s;&|'"]*\.crew\.json(?=\s|$|[;&|"'`])|\b(?:sed|perl)\b[^\n;&|]*\s-i\b[^\n;&|]*\.crew\.json(?=\s|$|[;&|"'`])/;
+  /\b(?:rm|rmdir|unlink|mv|cp|truncate|dd|shred|tee|chmod|chown|chattr|touch|install|ln|sponge)\b[^\n;&|]*(?:^|[\s/'":`])\.crew\.json(?=\s|$|[;&|"'`:.])|(?:>|>>|>\|)\s*['"]?[^\s;&|'"]*\.crew\.json(?=\s|$|[;&|"'`:.])|\b(?:sed|perl|ruby)\b[^\n;&|]*(?:\s-i|\s--in-place)\b[^\n;&|]*\.crew\.json(?=\s|$|[;&|"'`:.])|\bgit\s+(?:rm|mv|clean|checkout|restore)\b[^\n;&|]*\.crew\.json(?=\s|$|[;&|"'`:.])|\b(?:writeFile(?:Sync)?|appendFile(?:Sync)?|unlink(?:Sync)?|rm(?:Sync)?|rmdir(?:Sync)?|rename(?:Sync)?|truncate(?:Sync)?|createWriteStream|shutil\.rmtree|os\.remove|os\.unlink|os\.rename|write_text|write_bytes)\b[^\n]*\.crew\.json/i;
 
 const SIBLING_STORE_SET = new Set(Object.values(CREW_PEER_FILES));
 const FILE_MUTATION_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -85,30 +88,49 @@ function lineOf(text, index) {
 }
 
 function normalizePosix(p) {
-  return path.posix.normalize(String(p || '').replace(/\\/g, '/').trim());
+  const cleaned = stripInvisibleChars(String(p || ''))
+    .trim()
+    .replace(/^['"`]+|['"`]+$/g, '')
+    .replace(/\\/g, '/');
+  return path.posix.normalize(cleaned);
+}
+
+function normalizeSegmentForPolicy(seg) {
+  return String(seg || '')
+    .split(':')[0] // Strip Windows NTFS ADS suffix (`:stream`)
+    .replace(/[. ]+$/, '') // Strip Windows trailing dots/spaces
+    .toLowerCase();
+}
+
+function hasProtectedSegment(normPath, protectedName) {
+  if (!normPath) return false;
+  const target = protectedName.toLowerCase();
+  const segments = String(normPath).split('/').filter(Boolean);
+  return segments.some((seg) => normalizeSegmentForPolicy(seg) === target);
 }
 
 function hasSensitiveText(text) {
-  SENSITIVE_TEXT.lastIndex = 0;
-  const hit = SENSITIVE_TEXT.test(String(text || ''));
-  SENSITIVE_TEXT.lastIndex = 0;
-  return hit;
+  return Boolean(findSensitiveMatch(text));
 }
 
 function findVibesTamper(tool, input) {
   const i = input || {};
   if (tool === 'Bash') {
-    const rawCmd = String(i.command || '');
-    const normCmd = rawCmd.replace(/[^\s;&|"'`<>]*\.ai-audit(?:[^\s;&|"'`<>]*)/g, (m) => normalizePosix(m));
+    const rawCmd = stripInvisibleChars(String(i.command || ''));
+    const normCmd = rawCmd.replace(/[^\s;&|"'`<>]*\.ai-audit(?:[^\s;&|"'`<>]*)/gi, (m) => normalizePosix(m));
     const m = VIBES_TAMPER_SHELL.exec(normCmd);
     if (m) return { where: 'this command', line: lineOf(normCmd, m.index) };
+    // Also catch `cd .ai-audit && <mutating verb / redirect>`
+    if (/\bcd\s+['"]?[^\s;&|'"]*\.ai-audit(?:\/[^\s;&|'"]*)?['"]?\s*(?:&&|;|\n)\s*[^\n]*(?:\b(?:rm|rmdir|unlink|mv|cp|truncate|dd|shred|tee|chmod|chown|touch|sed\s+-i|perl\s+-i)\b|>>?)/i.test(normCmd)) {
+      return { where: 'this command', line: 1 };
+    }
     return null;
   }
   if (FILE_MUTATION_TOOLS.has(tool)) {
     const rawPath = String(i.file_path || i.notebook_path || '');
     if (!rawPath) return null;
     const norm = normalizePosix(rawPath);
-    if (VIBES_IMMUTABLE_PATH.test(norm)) return { where: rawPath, line: 1 };
+    if (hasProtectedSegment(norm, '.ai-audit')) return { where: rawPath, line: 1 };
   }
   return null;
 }
@@ -116,8 +138,8 @@ function findVibesTamper(tool, input) {
 function findCrewControlTamper(tool, input) {
   const i = input || {};
   if (tool === 'Bash') {
-    const rawCmd = String(i.command || '');
-    const normCmd = rawCmd.replace(/[^\s;&|"'`<>]*\.crew\.json[^\s;&|"'`<>]*/g, (m) => normalizePosix(m));
+    const rawCmd = stripInvisibleChars(String(i.command || ''));
+    const normCmd = rawCmd.replace(/[^\s;&|"'`<>]*\.crew\.json[^\s;&|"'`<>]*/gi, (m) => normalizePosix(m));
     const m = CREW_CONTROL_SHELL.exec(normCmd);
     if (m) return { where: 'this command', line: lineOf(normCmd, m.index) };
     return null;
@@ -126,7 +148,7 @@ function findCrewControlTamper(tool, input) {
     const rawPath = String(i.file_path || i.notebook_path || '');
     if (!rawPath) return null;
     const norm = normalizePosix(rawPath);
-    if (CREW_CONTROL_PATH.test(norm)) return { where: rawPath, line: 1 };
+    if (hasProtectedSegment(norm, '.crew.json')) return { where: rawPath, line: 1 };
   }
   return null;
 }
@@ -249,14 +271,27 @@ function findMemoryPathGuard(tool, input, text) {
 }
 
 function findSecret(text, level) {
-  for (const [kind, re] of SECRETS) {
-    const m = re.exec(text);
-    if (m) return { kind, line: lineOf(text, m.index) };
-  }
-  if (level === 'paranoid') {
-    const m = GENERIC_SECRET.exec(text);
-    if (m && !PLACEHOLDER.test(m[1])) {
-      return { kind: 'credential assigned a literal value', line: lineOf(text, m.index) };
+  const raw = String(text || '');
+  for (const { view, text: viewText } of buildInspectionViews(raw)) {
+    for (const [kind, re] of SECRETS) {
+      const m = re.exec(viewText);
+      if (m) {
+        return {
+          kind: view === 'raw' ? kind : `${kind} (${view} view)`,
+          line: view === 'raw' ? lineOf(raw, m.index) : 1,
+          view,
+        };
+      }
+    }
+    if (level === 'paranoid') {
+      const m = GENERIC_SECRET.exec(viewText);
+      if (m && !PLACEHOLDER.test(m[1])) {
+        return {
+          kind: view === 'raw' ? 'credential assigned a literal value' : `credential assigned a literal value (${view} view)`,
+          line: view === 'raw' ? lineOf(raw, m.index) : 1,
+          view,
+        };
+      }
     }
   }
   return null;
@@ -311,29 +346,32 @@ function simulateOnDiskEdit(tool, input, cwd) {
 }
 
 function checkStorytellerFragment(text, enforceLaunchGate) {
-  if (hasSensitiveText(text)) {
-    return 'censorship gate blocked: .storyteller.json edit contains a forbidden URL, internal hostname, IP address, email, secret/token, or absolute local path';
+  const sensitiveHit = findSensitiveMatch(text);
+  if (sensitiveHit) {
+    return `censorship gate blocked (${sensitiveHit.view} view): .storyteller.json edit contains a forbidden URL, internal hostname, IP address, email, secret/token, or absolute local path`;
   }
+
+  const decodedText = normalizeUnicode(decodeJsonEscapes(text));
 
   for (const protectedBucket of ['preferences', 'learned-skills']) {
     const authErr = validateMemoryWriteAuthority({
       bucket: protectedBucket,
-      payloadText: text,
-      trustTier: extractTrustTier(text),
-      sourceTrust: extractSourceTrust(text),
+      payloadText: decodedText,
+      trustTier: extractTrustTier(decodedText),
+      sourceTrust: extractSourceTrust(decodedText),
     });
     if (authErr) return authErr;
   }
 
-  const regulatedHint = /"enclave"\s*:\s*"(cmmc|finsec|hipaa|regulated)"/i.exec(text);
+  const regulatedHint = /"enclave"\s*:\s*"(cmmc|finsec|hipaa|regulated)"/i.exec(decodedText);
   if (regulatedHint) {
     REGULATED_COPY_LOCK_RE.lastIndex = 0;
-    const copyMatch = REGULATED_COPY_LOCK_RE.exec(text);
+    const copyMatch = REGULATED_COPY_LOCK_RE.exec(decodedText);
     if (copyMatch) {
       return `INV-DC-10 Regulated Copy Lock blocked in enclave "${regulatedHint[1].toLowerCase()}": false certification phrase "${copyMatch[0]}"; use "Control Readiness & Pre-Assessment Evidence" instead`;
     }
   } else {
-    const compErr = assertCompartmentSafe('commercial', 'commercial', text);
+    const compErr = assertCompartmentSafe('commercial', 'commercial', decodedText);
     if (compErr) return compErr;
   }
 
@@ -365,12 +403,12 @@ function check(tool, input, level, env = process.env, cwd = process.cwd()) {
   const i = input || {};
   const effectiveCwd = i.cwd || cwd || process.cwd();
 
-  // 1. Immutable VIBES .ai-audit/ Protection
+  // 1. Immutable VIBES .ai-audit/ Protection (fail-closed across ALL paths under .ai-audit/)
   const vibes = findVibesTamper(tool, i);
   if (vibes) {
     return (
       `storyteller blocked this ${tool}: it modifies or deletes an immutable VIBES provenance or evidence artifact (${vibes.where}, line ${vibes.line}). ` +
-      'Files under .ai-audit/ (manifest.json, annotations.jsonl, audit.db, blobs/, attestations/, incidents/, evidence/, wal/) are read-only audit records.'
+      'All files and subdirectories under .ai-audit/ are strictly read-only audit records.'
     );
   }
 

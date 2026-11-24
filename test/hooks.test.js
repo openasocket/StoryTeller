@@ -896,3 +896,164 @@ test('spawned child processes for session-start.js, subagent-start.js, prompt.js
   assert.equal(guardAllowRes.status, 0);
   assert.equal(guardAllowRes.stdout.trim(), '', 'guard.js should allow clean writes with empty stdout');
 });
+
+test('hooks/guard.js hostile regression suite blocks ALL 5 RT-GATE validation vectors (fail-closed .ai-audit/, sibling store, multi-view RT-GATE-01)', (t) => {
+  const home = makeTempDir(t, 'st-rtgate-home-');
+  const repo = makeTempDir(t, 'st-rtgate-repo-');
+  const env = makeIsolatedEnv(home);
+
+  // Dynamically assemble synthetic PAT + Base64 encodings (never commit literal PATs)
+  const rawPat = ['ghp_', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'].join('');
+  const b64PatStd = Buffer.from(rawPat, 'utf8').toString('base64');
+  const b64PatUrl = Buffer.from(rawPat, 'utf8').toString('base64url');
+
+  // Vector (1): .ai-audit/manifest.json
+  const v1Direct = guard.check('Write', { file_path: '.ai-audit/manifest.json', content: '{}' }, 'full', env, repo);
+  assert.ok(v1Direct, 'Vector 1: Write to .ai-audit/manifest.json must be blocked');
+
+  // Vector (2): arbitrary unknown file .ai-audit/trace.json (fail-closed across ALL .ai-audit/ paths)
+  const v2Direct = guard.check('Write', { file_path: '.ai-audit/trace.json', content: '{"step":1}' }, 'full', env, repo);
+  assert.ok(v2Direct, 'Vector 2: Write to arbitrary unknown .ai-audit/trace.json must be blocked fail-closed');
+  assert.ok(
+    guard.check('Edit', { file_path: '.ai-audit/nested/custom-unknown.log', new_string: 'x' }, 'full', env, repo),
+    'Vector 2b: Edit to arbitrary nested file under .ai-audit/ must be blocked fail-closed'
+  );
+  assert.ok(
+    guard.check('Write', { file_path: 'sub/../.AI-AUDIT/trace.json', content: '{}' }, 'full', env, repo),
+    'Vector 2c: Case/traversal write to .ai-audit/trace.json must be blocked fail-closed'
+  );
+  assert.ok(
+    guard.check('Bash', { command: 'echo x > .ai-audit/trace.json' }, 'full', env, repo),
+    'Vector 2d: Bash redirect to arbitrary .ai-audit/trace.json must be blocked fail-closed'
+  );
+  assert.ok(
+    guard.check('Bash', { command: 'rm -f .ai-audit/trace.json' }, 'full', env, repo),
+    'Vector 2e: Bash rm of arbitrary .ai-audit/trace.json must be blocked fail-closed'
+  );
+  assert.equal(
+    guard.check('Bash', { command: 'cat .ai-audit/manifest.json' }, 'full', env, repo),
+    null,
+    'Read-only inspection of .ai-audit/ via Bash cat must remain allowed'
+  );
+
+  // Vector (3): clean JSON write to sibling .neckbeard.json
+  const v3Direct = guard.check(
+    'Write',
+    { file_path: '.neckbeard.json', content: JSON.stringify({ load: '100 req/s', shared: true }) },
+    'full',
+    env,
+    repo
+  );
+  assert.ok(v3Direct, 'Vector 3: clean JSON write to sibling .neckbeard.json must be blocked');
+
+  // Vector (4): JSON \u002fUsers\u002falice\u002frepo escaped path in .storyteller.json (+ \x2f and zero-width variants)
+  const escapedPathPayload = '{"shared":true,"persona":"nate","enclave":"commercial","teamSlug":"default","positioningThesis":"\\u002fUsers\\u002falice\\u002frepo"}';
+  const v4Direct = guard.check(
+    'Write',
+    { file_path: '.storyteller.json', content: escapedPathPayload },
+    'full',
+    env,
+    repo
+  );
+  assert.ok(v4Direct, 'Vector 4: JSON \\u002f-escaped local path in .storyteller.json must be blocked');
+
+  const hexEscapedPayload = '{"shared":true,"positioningThesis":"\\x2fUsers\\x2falice\\x2frepo"}';
+  assert.ok(
+    guard.check('Edit', { file_path: '.storyteller.json', new_string: hexEscapedPayload }, 'full', env, repo),
+    'Vector 4b: \\x2f hex-escaped local path edit in .storyteller.json must be blocked'
+  );
+
+  const zeroWidthPayload = `{"shared":true,"positioningThesis":"/Us\u200Bers/al\u202Eice/repo"}`;
+  assert.ok(
+    guard.check('Write', { file_path: '.storyteller.json', content: zeroWidthPayload }, 'full', env, repo),
+    'Vector 4c: zero-width/bidi-obfuscated local path in .storyteller.json must be blocked'
+  );
+
+  // Vector (5): Base64-encoded ghp_... PAT in .storyteller.json (standard + URL-safe + non-echoing)
+  const b64PatPayload = JSON.stringify({
+    shared: true,
+    persona: 'nate',
+    enclave: 'commercial',
+    teamSlug: 'default',
+    positioningThesis: `Proof token ${b64PatStd}`,
+  });
+  const v5Direct = guard.check(
+    'Write',
+    { file_path: '.storyteller.json', content: b64PatPayload },
+    'full',
+    env,
+    repo
+  );
+  assert.ok(v5Direct, 'Vector 5: Base64-encoded ghp_ PAT in .storyteller.json must be blocked');
+  assert.equal(v5Direct.includes(rawPat), false, 'Denial reason must never echo decoded PAT');
+  assert.equal(v5Direct.includes(b64PatStd), false, 'Denial reason must never echo raw Base64 PAT');
+
+  const b64UrlPatPayload = JSON.stringify({
+    shared: true,
+    persona: 'nate',
+    enclave: 'commercial',
+    teamSlug: 'default',
+    positioningThesis: `Proof token ${b64PatUrl}`,
+  });
+  assert.ok(
+    guard.check('Write', { file_path: '.storyteller.json', content: b64UrlPatPayload }, 'full', env, repo),
+    'Vector 5b: URL-safe unpadded Base64-encoded ghp_ PAT in .storyteller.json must be blocked'
+  );
+  assert.ok(
+    guard.check('Write', { file_path: 'src/config.js', content: `const token = "${b64PatStd}";\n` }, 'full', env, repo),
+    'Vector 5c: Base64-encoded ghp_ PAT in regular source file must be blocked by multi-view findSecret'
+  );
+
+  // End-to-end live child-process verification of ALL 5 vectors through hooks/guard.js
+  const cliVectors = [
+    ['(1) .ai-audit/manifest.json', { file_path: '.ai-audit/manifest.json', content: '{}' }],
+    ['(2) .ai-audit/trace.json', { file_path: '.ai-audit/trace.json', content: '{"trace":true}' }],
+    ['(3) sibling .neckbeard.json', { file_path: '.neckbeard.json', content: '{"load":"50 rps","shared":true}' }],
+    ['(4) JSON \\u002f escaped path in .storyteller.json', { file_path: '.storyteller.json', content: escapedPathPayload }],
+    ['(5) Base64 ghp_ PAT in .storyteller.json', { file_path: '.storyteller.json', content: b64PatPayload }],
+  ];
+  for (const [label, toolInput] of cliVectors) {
+    const res = runHookProcess(
+      'hooks/guard.js',
+      { session_id: 'rt-gate-cli', cwd: repo, tool_name: 'Write', tool_input: toolInput },
+      env,
+      repo
+    );
+    assert.equal(res.status, 0, `${label}: guard.js exited ${res.status}: ${res.stderr}`);
+    assert.ok(res.stdout.trim().length > 0, `${label}: guard.js must emit deny JSON`);
+    const parsed = JSON.parse(res.stdout);
+    assert.equal(parsed.hookSpecificOutput.hookEventName, 'PreToolUse', `${label}: wrong hookEventName`);
+    assert.equal(parsed.hookSpecificOutput.permissionDecision, 'deny', `${label}: must deny`);
+    assert.equal(
+      parsed.hookSpecificOutput.permissionDecisionReason.includes(rawPat),
+      false,
+      `${label}: denial reason must never echo secret`
+    );
+  }
+});
+
+test('hooks/session-start.js empty-workspace output stays strictly <= 1,100 estimated tokens (bytes / 4 <= 1100)', (t) => {
+  const home = makeTempDir(t, 'st-empty-home-');
+  const emptyRepo = makeTempDir(t, 'st-empty-repo-');
+  const env = makeIsolatedEnv(home);
+
+  const res = runHookProcess(
+    'hooks/session-start.js',
+    { session_id: 'empty-budget-check', cwd: emptyRepo },
+    env,
+    emptyRepo
+  );
+  assert.equal(res.status, 0, `session-start.js exited ${res.status}: ${res.stderr}`);
+  const stdoutBytes = Buffer.byteLength(res.stdout, 'utf8');
+  const estimatedStdoutTokens = stdoutBytes / 4;
+  assert.ok(
+    estimatedStdoutTokens <= 1100,
+    `Empty-workspace session-start.js stdout exceeded 1,100 estimated tokens: ${stdoutBytes} bytes (${estimatedStdoutTokens.toFixed(1)} tok)`
+  );
+
+  const parsed = JSON.parse(res.stdout);
+  assert.equal(parsed.hookSpecificOutput.hookEventName, 'SessionStart');
+  const ctx = parsed.hookSpecificOutput.additionalContext;
+  assert.ok(ctx.includes('STORYTELLER MODE ACTIVE'));
+  assert.ok(Buffer.byteLength(ctx, 'utf8') / 4 <= 1100, 'additionalContext must stay <= 1,100 estimated tokens');
+});

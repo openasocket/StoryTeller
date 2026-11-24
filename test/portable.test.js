@@ -23,6 +23,7 @@ test('repository layout includes all required core, 8-harness, skill, subagent, 
     // Core docs & package
     'AGENTS.md',
     'README.md',
+    'SPEC.md',
     'CREW_PROTOCOL.md',
     'LICENSE',
     'package.json',
@@ -61,8 +62,8 @@ test('repository layout includes all required core, 8-harness, skill, subagent, 
     'hooks/session-start.js',
     'hooks/subagent-start.js',
     'hooks/claude-hooks.json',
-    // Crew Spark & Universe bridge
-    '.crew/sparks.yaml',
+    // Crew Spark opt-in template & Universe bridge
+    '.crew/sparks.example.yaml',
     '.crew/universe-links.json',
     // Build & installer scripts
     'scripts/build-assets.mjs',
@@ -231,17 +232,26 @@ test('AGENTS.md enforces <= 110 lines, byte-identity with SKILL.md body, locked 
   }
 });
 
-test('.crew/sparks.yaml, .crew/universe-links.json, and .storyteller.json satisfy branding and censorship invariants', () => {
-  const sparks = readText('.crew/sparks.yaml');
-  assert.ok(sparks.includes('{{SPARK_'), '.crew/sparks.yaml must use {{SPARK_...}} template variables');
+test('.crew/sparks.example.yaml, .crew/universe-links.json, SPEC.md, and .storyteller.json satisfy branding and censorship invariants', () => {
+  assert.equal(
+    fs.existsSync(path.join(ROOT, '.crew/sparks.yaml')),
+    false,
+    '.crew/sparks.yaml must NOT be active in repo root (ship opt-in .crew/sparks.example.yaml so sample automations do not auto-fire)'
+  );
+  const sparks = readText('.crew/sparks.example.yaml');
+  assert.ok(sparks.includes('{{SPARK_'), '.crew/sparks.example.yaml must use {{SPARK_...}} template variables');
   assert.equal(
     /crew\s+cue/i.test(sparks),
     false,
-    '.crew/sparks.yaml must contain zero "Crew Cue" branding regressions'
+    '.crew/sparks.example.yaml must contain zero "Crew Cue" branding regressions'
   );
-  assert.ok(sparks.includes('<untrusted_event_data'), 'sparks.yaml must wrap event data in untrusted XML tags');
-  assert.ok(sparks.includes('<untrusted_cross_effort_data'), 'sparks.yaml must wrap cross-effort data in untrusted XML tags');
-  assert.ok(sparks.includes('alwaysConfirmActions'), 'sparks.yaml must declare human confirmation locks');
+  assert.ok(sparks.includes('<untrusted_event_data'), 'sparks.example.yaml must wrap event data in untrusted XML tags');
+  assert.ok(sparks.includes('<untrusted_cross_effort_data'), 'sparks.example.yaml must wrap cross-effort data in untrusted XML tags');
+  assert.ok(sparks.includes('alwaysConfirmActions'), 'sparks.example.yaml must declare human confirmation locks');
+
+  const specRaw = readText('SPEC.md');
+  assert.ok(specRaw.includes('StoryTeller'), 'SPEC.md must document StoryTeller');
+  assert.equal(/(?:\/Users\/|\/home\/|[A-Za-z]:\\)/.test(specRaw), false, 'SPEC.md must contain zero absolute local paths');
 
   const linksRaw = readText('.crew/universe-links.json');
   const links = JSON.parse(linksRaw);

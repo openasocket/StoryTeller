@@ -1,5 +1,6 @@
-# Crew Spark (✦) Event-Driven Automation Specification for StoryTeller (Narrative Nate / Nora)
-# Primary configuration: .crew/sparks.yaml (executed via `crew spark`).
+# Crew Spark (✦) Event-Driven Automation Template for StoryTeller (Narrative Nate / Nora)
+# Copy this opt-in template to `.crew/sparks.yaml` to activate automations via `crew spark`.
+# Keeping the repo template at `.crew/sparks.example.yaml` ensures sample automations never auto-fire unexpectedly.
 # Read-fallback compatibility: optional `.maestro/cue.yaml` read-fallback is preserved when operating inside Maestro workspaces.
 # Token discipline: deterministic delta-only local pre-filters run before waking any frontier LLM ("No change" -> 0 LLM tokens).
 # Security invariants: untrusted event/cross-effort payloads are XML-framed, loopback-only webhooks (127.0.0.1), INV-15 failure_hash circuit breaker, and human confirmation locks (`alwaysConfirmActions`).
