@@ -180,6 +180,22 @@ Impact: Align social threads, conversion events, policy review, and sales deck a
 Action: Triage via Value Val or inspect .storyteller.json campaign CMP-01.
 ```
 
+### 4.4 Cost-Shaped Model Tiering (`docsCopy`) & 4-Part Launch Delta Brief
+To maximize token ROI across marketing and documentation workflows, StoryTeller aligns with Crew's cost-shaped task-class model tiering:
+- **`opsChecksAndTriage` (`$0` local LLM or deterministic scripts/hooks):** Claim-parity diff pre-filters, link/attribution checks, `INV-DC-10` keyword scans, and deterministic launch delta briefs (`/storyteller brief`).
+- **`docsCopy` (fast/low-cost or local LLM):** High-volume README edits, changelogs, release notes, PR descriptions, docs refreshes, and iterative copy drafts.
+- **`leadSpec` (frontier high-reasoning tier — few tokens, high leverage):** High-stakes core brand narrative, category positioning architecture, ICP wedge breakthroughs, and compliance-sensitive trade-offs.
+
+Standing launch and campaign digests use the deterministic 4-part format (`Done · Waiting on You · Failed · Cost/Attribution`, emitted by `hooks/ledger.js` `formatLaunchDeltaBrief` and `/storyteller brief`):
+
+```text
+[STORYTELLER-DELTA-BRIEF]
+Done: 1/1 verified claims · CMP-01[ready]: StoryTeller v0.1 Launch Narrative and Funnel
+Waiting on You: Launch approval (alwaysConfirmActions): CMP-01
+Failed: None — all StoryTeller gates clear
+Cost/Attribution: tiers=docsCopy/local for routine docs & digests; frontier for positioning · paid=$0 · attribution=1/1 wired (storyteller_v01_launch->install_all_completed)
+```
+
 ---
 
 ## 5. Crew Spark (`✦`) Automation Contract

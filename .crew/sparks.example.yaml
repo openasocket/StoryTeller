@@ -10,8 +10,11 @@ pipeline_name: storyteller-growth-guard
 
 defaults:
   persona: storyteller
+  task_tier: docsCopy
+  prefilter_tier: opsChecksAndTriage
   zero_token_prefilter: true
   quiet_output: "No change"
+  delta_brief_format: "Done · Waiting on You · Failed · Cost/Attribution"
   circuit_breaker:
     invariant: INV-15
     mode: same_result_twice_failure_hash
@@ -48,7 +51,8 @@ subscriptions:
       2. Proof-Backed verification: map every modified claim 1:1 against shipped repository code/docs and `.storyteller.json` `claimsRegistry` (and enforce regulated `INV-DC-10` Copy Lock whenever `enclave !== "commercial"`).
       3. Attribution-Wired verification: verify any launch link, CTA, or campaign reference aligns with a wired MeasureUp attribution contract in `.storyteller.json`.
       4. On any unverified claim, vaporware exaggeration, or unwired paid-spend reference, emit a canonical `[CREW-PUSHBACK id=PB-ST-01 from=storyteller severity=hard-block]` card and append a censored `< 4096`-byte LF-only gap proposal to `.rainmaker-inbox.jsonl`.
-      5. Never auto-publish external copy or activate paid spend; enforce `alwaysConfirmActions` human approval first.
+      5. Summarize any non-empty standing campaign or surface digest strictly in the 4-part launch delta brief format (`Done · Waiting on You · Failed · Cost/Attribution`) using the `docsCopy` / local tier—never burn frontier tokens on routine status summaries.
+      6. Never auto-publish external copy or activate paid spend; enforce `alwaysConfirmActions` human approval first.
 
   - name: storyteller-rainmaker-sync
     pipeline_name: storyteller-growth-guard
@@ -72,5 +76,5 @@ subscriptions:
       Required alignment steps:
       1. Compare the upstream ICP, scope cutline, and verified shipped-outcome deltas against `.storyteller.json`. If nothing changed, output "No change".
       2. Refresh StoryTeller's ICP & positioning alignment in `.storyteller.json` (single-owner store only; never mutate `.rainmaker.json`, `.crew.json`, or `.ai-audit/`).
-      3. Emit a `[STORYTELLER-CAMPAIGN]` handoff or `[CREW-SYNC]` update for downstream Growth peers (`cloutchaser`, `measureup`, `redline`, `dealmaker`, `hipster`) when positioning or verified claims change.
+      3. Emit a `[STORYTELLER-CAMPAIGN]` handoff or `[CREW-SYNC]` update for downstream Growth peers (`cloutchaser`, `measureup`, `redline`, `dealmaker`, `hipster`) when positioning or verified claims change, and format any standing launch digest as `Done · Waiting on You · Failed · Cost/Attribution`.
       4. Enforce `alwaysConfirmActions` before any external publish or paid spend change.

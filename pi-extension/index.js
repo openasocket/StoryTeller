@@ -54,6 +54,7 @@ const BASE_COMPLETIONS = [
   'icp ',
   'claim ',
   'campaign ',
+  'brief',
   'pushback critical ',
   'pushback strategic ',
   'pushback hard-block ',
@@ -246,7 +247,7 @@ export default function registerStorytellerPi(host) {
       }
 
       ctx?.ui?.notify?.(
-        'Usage: /storyteller [lite|full|paranoid|off|status|persona nate|nora|thesis|icp|claim|campaign|pushback|audit|crew|memory inspect|pin|edit|forget|reset|share on|off]',
+        'Usage: /storyteller [lite|full|paranoid|off|status|persona nate|nora|thesis|icp|claim|campaign|brief|pushback|audit|crew|memory inspect|pin|edit|forget|reset|share on|off]',
         'warning'
       );
     },
