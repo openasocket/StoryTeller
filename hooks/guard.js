@@ -1,0 +1,547 @@
+'use strict';
+// PreToolUse gatekeeper guard for StoryTeller (Narrative Nate / Nora):
+//   full:     blocks immutable VIBES .ai-audit/ tampering, .crew.json writes/deletions,
+//             single-owner .storyteller.json violations (worker role, cross-persona, censorship,
+//             Compliance Compartment Wall, regulated INV-DC-10 Copy Lock, anti-poisoning),
+//             sibling 12-store isolation/censorship, lock-free .rainmaker-inbox.jsonl bounds,
+//             direct $CREW_CONFIG_DIR memory poisoning/compartment bleed, and hardcoded secrets.
+//   paranoid: also enforces Proof-Backed and Attribution-Wired launch gates on .storyteller.json
+//             (also enabled via STORYTELLER_GATEKEEPER=1), generic literal credentials, and
+//             unsafe shell/TLS operations (curl|sh, curl -k, disabled TLS, chmod 777, --no-verify).
+//   lite/off: returns null.
+
+const fs = require('fs');
+const path = require('path');
+const { readInput, readLevel, recordGuardBlock, emitDeny } = require('./lib');
+const { detectCrewEnsemble } = require('./ensemble');
+const {
+  STORYTELLER_FILE,
+  RAINMAKER_INBOX_FILE,
+  CREW_PEER_FILES,
+  SENSITIVE_TEXT,
+  REGULATED_COPY_LOCK_RE,
+  checkStorytellerJson,
+  checkCrewStoreJson,
+} = require('./ledger');
+const {
+  MAX_JSONL_BYTES,
+  REGULATED_ENCLAVES,
+  assertCompartmentSafe,
+  validateMemoryWriteAuthority,
+} = require('./memory');
+
+const SECRETS = [
+  ['private key', /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/],
+  ['AWS access key', /\b(?:AKIA|ASIA)(?![A-Z0-9]*EXAMPLE)[A-Z0-9]{16}\b/],
+  ['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b/],
+  ['Slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
+  ['Stripe live key', /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}/],
+  ['Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/],
+  ['Anthropic API key', /\bsk-ant-[A-Za-z0-9_-]{20,}/],
+  ['OpenAI API key', /\bsk-(?:proj-[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]*T3BlbkFJ[A-Za-z0-9_-]+)/],
+  ['npm token', /\bnpm_[A-Za-z0-9]{36}\b/],
+];
+
+const GENERIC_SECRET =
+  /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\b\s*[:=]\s*["'`]([^"'`\s]{12,})["'`]/i;
+const PLACEHOLDER =
+  /(example|changeme|change_me|dummy|placeholder|your[_-]|xxxx|\*\*\*\*|<[^>]+>|\$\{|process\.env|os\.environ|getenv|test|fake|redacted)/i;
+
+const UNSAFE_CODE = [
+  [
+    'TLS verification turned off',
+    /\bverify\s*=\s*False\b|rejectUnauthorized\s*:\s*false|InsecureSkipVerify\s*:\s*true|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0|CURLOPT_SSL_VERIFYPEER\s*,\s*(?:false|0)/,
+  ],
+];
+
+const UNSAFE_SHELL = [
+  [
+    'piping a download straight into a shell',
+    /\b(?:curl|wget)\b[^|;&\n]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/,
+  ],
+  [
+    'TLS verification turned off',
+    /\bcurl\b[^\n;&|]*\s(?:-k|--insecure)\b|NODE_TLS_REJECT_UNAUTHORIZED=0|GIT_SSL_NO_VERIFY=(?:1|true)|\bgit\s+config\b[^\n]*http\.sslVerify\s+false/,
+  ],
+  ['world-writable permissions', /\bchmod\s+(?:-R\s+)?(?:0?777|a\+rwx|o\+w)\b/],
+  ['skipping git hooks', /\bgit\s+(?:commit|push)\b[^\n;&|]*\s--no-verify\b/],
+];
+
+const VIBES_IMMUTABLE_PATH =
+  /(?:^|\/)\.ai-audit\/(?:manifest\.json|annotations\.jsonl|audit\.db[^/]*|\.session_state\.json|\.pending[^/]*|(?:blobs|attestations|incidents|evidence|wal)(?:\/|$))/;
+
+const VIBES_TAMPER_SHELL =
+  /\b(?:rm|rmdir|unlink|mv|cp|truncate|dd|shred|tee|chmod|chown|touch)\b[^\n;&|]*\.ai-audit(?:\/(?:manifest\.json|annotations\.jsonl|audit\.db[^/\s;&|"'`]*|\.session_state\.json|\.pending[^/\s;&|"'`]*|blobs|attestations|incidents|evidence|wal)(?:\/[^\s;&|"'`]*)?)?(?=\s|$|[;&|"'`])|(?:>|>>)\s*['"]?[^\s;&|'"]*\.ai-audit\/(?:manifest\.json|annotations\.jsonl|audit\.db[^/\s;&|"'`]*|\.session_state\.json|\.pending[^/\s;&|"'`]*|(?:blobs|attestations|incidents|evidence|wal)(?:\/[^\s;&|"'`]*)?)\b|\b(?:sed|perl)\b[^\n;&|]*\s-i\b[^\n;&|]*\.ai-audit\//;
+
+const CREW_CONTROL_PATH = /(?:^|\/)\.crew\.json$/;
+const CREW_CONTROL_SHELL =
+  /\b(?:rm|rmdir|unlink|mv|cp|truncate|dd|shred|tee|chmod|chown|touch)\b[^\n;&|]*(?:^|[\s/'"])\.crew\.json(?=\s|$|[;&|"'`])|(?:>|>>)\s*['"]?[^\s;&|'"]*\.crew\.json(?=\s|$|[;&|"'`])|\b(?:sed|perl)\b[^\n;&|]*\s-i\b[^\n;&|]*\.crew\.json(?=\s|$|[;&|"'`])/;
+
+const SIBLING_STORE_SET = new Set(Object.values(CREW_PEER_FILES));
+const FILE_MUTATION_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
+function lineOf(text, index) {
+  return text.slice(0, index).split('\n').length;
+}
+
+function normalizePosix(p) {
+  return path.posix.normalize(String(p || '').replace(/\\/g, '/').trim());
+}
+
+function hasSensitiveText(text) {
+  SENSITIVE_TEXT.lastIndex = 0;
+  const hit = SENSITIVE_TEXT.test(String(text || ''));
+  SENSITIVE_TEXT.lastIndex = 0;
+  return hit;
+}
+
+function findVibesTamper(tool, input) {
+  const i = input || {};
+  if (tool === 'Bash') {
+    const rawCmd = String(i.command || '');
+    const normCmd = rawCmd.replace(/[^\s;&|"'`<>]*\.ai-audit(?:[^\s;&|"'`<>]*)/g, (m) => normalizePosix(m));
+    const m = VIBES_TAMPER_SHELL.exec(normCmd);
+    if (m) return { where: 'this command', line: lineOf(normCmd, m.index) };
+    return null;
+  }
+  if (FILE_MUTATION_TOOLS.has(tool)) {
+    const rawPath = String(i.file_path || i.notebook_path || '');
+    if (!rawPath) return null;
+    const norm = normalizePosix(rawPath);
+    if (VIBES_IMMUTABLE_PATH.test(norm)) return { where: rawPath, line: 1 };
+  }
+  return null;
+}
+
+function findCrewControlTamper(tool, input) {
+  const i = input || {};
+  if (tool === 'Bash') {
+    const rawCmd = String(i.command || '');
+    const normCmd = rawCmd.replace(/[^\s;&|"'`<>]*\.crew\.json[^\s;&|"'`<>]*/g, (m) => normalizePosix(m));
+    const m = CREW_CONTROL_SHELL.exec(normCmd);
+    if (m) return { where: 'this command', line: lineOf(normCmd, m.index) };
+    return null;
+  }
+  if (FILE_MUTATION_TOOLS.has(tool)) {
+    const rawPath = String(i.file_path || i.notebook_path || '');
+    if (!rawPath) return null;
+    const norm = normalizePosix(rawPath);
+    if (CREW_CONTROL_PATH.test(norm)) return { where: rawPath, line: 1 };
+  }
+  return null;
+}
+
+function classifyMemoryPath(normPath) {
+  const p = String(normPath || '');
+  const enclaveMatch = p.match(/(?:^|\/)enclaves\/([^/]+)\/(memory\/agents\/storyteller\/.+|team-memory\/.+|grpo-signals\.jsonl)$/i);
+  if (enclaveMatch) {
+    const enclave = enclaveMatch[1].toLowerCase();
+    const rel = enclaveMatch[2].toLowerCase();
+    let bucket = null;
+    if (rel === 'memory/agents/storyteller/preferences.jsonl') bucket = 'preferences';
+    else if (rel.startsWith('memory/agents/storyteller/learned-skills/')) bucket = 'learned-skills';
+    else if (rel === 'memory/agents/storyteller/insights.jsonl') bucket = 'insights';
+    else if (rel === 'memory/agents/storyteller/dead-ends.jsonl') bucket = 'dead-ends';
+    else if (rel === 'grpo-signals.jsonl') bucket = 'grpo-signals';
+    else if (rel.startsWith('team-memory/')) bucket = 'team-memory';
+    return { isMemoryPath: true, isEnclave: true, enclave, bucket, isJsonl: rel.endsWith('.jsonl') };
+  }
+
+  const commMatch = p.match(/(?:^|\/)memory\/(agents\/storyteller\/.+|teams\/.+|grpo-signals\.jsonl)$/i);
+  if (commMatch) {
+    const rel = commMatch[1].toLowerCase();
+    let bucket = null;
+    if (rel === 'agents/storyteller/preferences.jsonl') bucket = 'preferences';
+    else if (rel.startsWith('agents/storyteller/learned-skills/')) bucket = 'learned-skills';
+    else if (rel === 'agents/storyteller/insights.jsonl') bucket = 'insights';
+    else if (rel === 'agents/storyteller/dead-ends.jsonl') bucket = 'dead-ends';
+    else if (rel === 'grpo-signals.jsonl') bucket = 'grpo-signals';
+    else if (rel.startsWith('teams/')) bucket = 'team-memory';
+    return { isMemoryPath: true, isEnclave: false, enclave: 'commercial', bucket, isJsonl: rel.endsWith('.jsonl') };
+  }
+
+  return null;
+}
+
+function extractTrustTier(text) {
+  const s = String(text || '');
+  const jsonMatch = s.match(/"trustTier"\s*:\s*"([^"]*)"/i);
+  if (jsonMatch) return jsonMatch[1];
+  const yamlMatch = s.match(/^\s*trustTier\s*:\s*["']?([^\s"']+)["']?/im);
+  if (yamlMatch) return yamlMatch[1];
+  return undefined;
+}
+
+function extractSourceTrust(text) {
+  const s = String(text || '');
+  const jsonMatch = s.match(/"sourceTrust"\s*:\s*"([^"]*)"/i);
+  if (jsonMatch) return jsonMatch[1];
+  const yamlMatch = s.match(/^\s*sourceTrust\s*:\s*["']?([^\s"']+)["']?/im);
+  if (yamlMatch) return yamlMatch[1];
+  return undefined;
+}
+
+function findMemoryPathGuard(tool, input, text) {
+  if (!FILE_MUTATION_TOOLS.has(tool)) return null;
+  const i = input || {};
+  const rawPath = String(i.file_path || i.notebook_path || '');
+  if (!rawPath) return null;
+  const norm = normalizePosix(rawPath);
+  const info = classifyMemoryPath(norm);
+  if (!info) return null;
+
+  const content = String(text || '');
+
+  // 1. Anti-Memory-Poisoning Gate on preferences and learned-skills
+  if (info.bucket === 'preferences' || info.bucket === 'learned-skills') {
+    const authErr = validateMemoryWriteAuthority({
+      bucket: info.bucket,
+      payloadText: content,
+      trustTier: extractTrustTier(content),
+      sourceTrust: extractSourceTrust(content),
+    });
+    if (authErr) {
+      return `storyteller blocked this ${tool} to ${rawPath}: ${authErr}.`;
+    }
+  }
+
+  // 2. Compliance Compartment Wall on commercial (non-enclave) memory paths
+  if (!info.isEnclave) {
+    const directCompErr = assertCompartmentSafe('commercial', 'commercial', content);
+    if (directCompErr) {
+      return `storyteller blocked this ${tool} to commercial memory path (${rawPath}): ${directCompErr}.`;
+    }
+    const scopeMatch = content.match(/"(?:scope|enclave)"\s*:\s*"(cmmc|finsec|hipaa|regulated)"/i) ||
+      content.match(/^\s*(?:scope|enclave)\s*:\s*["']?(cmmc|finsec|hipaa|regulated)["']?/im);
+    if (scopeMatch) {
+      const scopeErr = assertCompartmentSafe(scopeMatch[1].toLowerCase(), 'commercial', content);
+      if (scopeErr) {
+        return `storyteller blocked this ${tool} to commercial memory path (${rawPath}): ${scopeErr}.`;
+      }
+    }
+  } else if (REGULATED_ENCLAVES.includes(info.enclave)) {
+    const scopeMatch = content.match(/"(?:scope|enclave)"\s*:\s*"(cmmc|finsec|hipaa|regulated)"/i);
+    if (scopeMatch && scopeMatch[1].toLowerCase() !== info.enclave) {
+      const crossErr = assertCompartmentSafe(scopeMatch[1].toLowerCase(), info.enclave, content);
+      if (crossErr) {
+        return `storyteller blocked this ${tool} to enclave memory path (${rawPath}): ${crossErr}.`;
+      }
+    }
+  }
+
+  // 3. Strict LF-only and < 4096-byte bounds on JSONL memory files
+  if (info.isJsonl && content) {
+    if (content.includes('\r')) {
+      return `storyteller blocked this ${tool} to ${rawPath}: JSONL memory files must use strict LF-only line endings (CRLF rejected).`;
+    }
+    const lines = content.split('\n');
+    for (let idx = 0; idx < lines.length; idx++) {
+      const line = lines[idx];
+      if (!line.trim()) continue;
+      const bytes = Buffer.byteLength(`${line}\n`, 'utf8');
+      if (bytes >= MAX_JSONL_BYTES) {
+        return `storyteller blocked this ${tool} to ${rawPath}: line ${idx + 1} (${bytes} bytes) violates strict < ${MAX_JSONL_BYTES}-byte limit.`;
+      }
+    }
+  }
+
+  return null;
+}
+
+function findSecret(text, level) {
+  for (const [kind, re] of SECRETS) {
+    const m = re.exec(text);
+    if (m) return { kind, line: lineOf(text, m.index) };
+  }
+  if (level === 'paranoid') {
+    const m = GENERIC_SECRET.exec(text);
+    if (m && !PLACEHOLDER.test(m[1])) {
+      return { kind: 'credential assigned a literal value', line: lineOf(text, m.index) };
+    }
+  }
+  return null;
+}
+
+function findUnsafe(text, list) {
+  for (const [kind, re] of list) {
+    const m = re.exec(text);
+    if (m) return { kind, line: lineOf(text, m.index) };
+  }
+  return null;
+}
+
+function payload(tool, input) {
+  const i = input || {};
+  switch (tool) {
+    case 'Write': return i.content;
+    case 'Edit': return i.new_string;
+    case 'MultiEdit': return (i.edits || []).map((e) => e && e.new_string).join('\n');
+    case 'NotebookEdit': return i.new_source;
+    case 'Bash': return i.command;
+    default: return '';
+  }
+}
+
+function simulateOnDiskEdit(tool, input, cwd) {
+  const rawPath = String((input && (input.file_path || input.notebook_path)) || '');
+  if (!rawPath) return null;
+  const resolved = path.isAbsolute(rawPath) ? rawPath : path.resolve(cwd || process.cwd(), rawPath);
+  if (!fs.existsSync(resolved)) return null;
+  try {
+    let current = fs.readFileSync(resolved, 'utf8');
+    if (tool === 'Edit' && typeof input.old_string === 'string' && typeof input.new_string === 'string') {
+      if (!current.includes(input.old_string)) return null;
+      current = input.replace_all
+        ? current.split(input.old_string).join(input.new_string)
+        : current.replace(input.old_string, input.new_string);
+      return current;
+    }
+    if (tool === 'MultiEdit' && Array.isArray(input.edits)) {
+      for (const e of input.edits) {
+        if (!e || typeof e.old_string !== 'string' || typeof e.new_string !== 'string') return null;
+        if (!current.includes(e.old_string)) return null;
+        current = current.replace(e.old_string, e.new_string);
+      }
+      return current;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function checkStorytellerFragment(text, enforceLaunchGate) {
+  if (hasSensitiveText(text)) {
+    return 'censorship gate blocked: .storyteller.json edit contains a forbidden URL, internal hostname, IP address, email, secret/token, or absolute local path';
+  }
+
+  for (const protectedBucket of ['preferences', 'learned-skills']) {
+    const authErr = validateMemoryWriteAuthority({
+      bucket: protectedBucket,
+      payloadText: text,
+      trustTier: extractTrustTier(text),
+      sourceTrust: extractSourceTrust(text),
+    });
+    if (authErr) return authErr;
+  }
+
+  const regulatedHint = /"enclave"\s*:\s*"(cmmc|finsec|hipaa|regulated)"/i.exec(text);
+  if (regulatedHint) {
+    REGULATED_COPY_LOCK_RE.lastIndex = 0;
+    const copyMatch = REGULATED_COPY_LOCK_RE.exec(text);
+    if (copyMatch) {
+      return `INV-DC-10 Regulated Copy Lock blocked in enclave "${regulatedHint[1].toLowerCase()}": false certification phrase "${copyMatch[0]}"; use "Control Readiness & Pre-Assessment Evidence" instead`;
+    }
+  } else {
+    const compErr = assertCompartmentSafe('commercial', 'commercial', text);
+    if (compErr) return compErr;
+  }
+
+  if (enforceLaunchGate) {
+    const marksLaunched = /"status"\s*:\s*"launched"/i.test(text);
+    const hasPaidSpend = /"paidSpendUsd"\s*:\s*(?!0(?:\.0+)?(?:\s*[,}\]]))(\d+(?:\.\d+)?)/i.test(text);
+    const hasVerifiedProof =
+      /"verified"\s*:\s*true/i.test(text) && /"shippedEvidence"\s*:\s*"[^"\s][^"]*"/i.test(text);
+    const hasWiredAttribution =
+      /"wired"\s*:\s*true/i.test(text) &&
+      /"utmCampaign"\s*:\s*"[^"\s][^"]*"/i.test(text) &&
+      /"primaryEvent"\s*:\s*"[^"\s][^"]*"/i.test(text);
+
+    if (marksLaunched && !hasVerifiedProof) {
+      return 'Proof-Backed gate blocked: cannot mark campaign status="launched" in paranoid/gatekeeper mode without verified claimsRegistry proof and shippedEvidence';
+    }
+    if ((marksLaunched || hasPaidSpend) && !hasWiredAttribution) {
+      return 'Attribution-Wired gate blocked: campaign marked launched or with paidSpendUsd > 0 requires attribution.wired=true, non-empty utmCampaign, and non-empty primaryEvent';
+    }
+  }
+
+  return null;
+}
+
+function check(tool, input, level, env = process.env, cwd = process.cwd()) {
+  if (level !== 'full' && level !== 'paranoid') return null;
+
+  const safeEnv = env || process.env;
+  const i = input || {};
+  const effectiveCwd = i.cwd || cwd || process.cwd();
+
+  // 1. Immutable VIBES .ai-audit/ Protection
+  const vibes = findVibesTamper(tool, i);
+  if (vibes) {
+    return (
+      `storyteller blocked this ${tool}: it modifies or deletes an immutable VIBES provenance or evidence artifact (${vibes.where}, line ${vibes.line}). ` +
+      'Files under .ai-audit/ (manifest.json, annotations.jsonl, audit.db, blobs/, attestations/, incidents/, evidence/, wal/) are read-only audit records.'
+    );
+  }
+
+  // 2. Read-Only .crew.json Control-Plane Write-Protection
+  const crewTamper = findCrewControlTamper(tool, i);
+  if (crewTamper) {
+    return (
+      `storyteller blocked this ${tool}: it modifies or deletes read-only .crew.json (${crewTamper.where}, line ${crewTamper.line}). ` +
+      '.crew.json is owned exclusively by the Crew Executive Control Plane (crew-core).'
+    );
+  }
+
+  const rawPath = FILE_MUTATION_TOOLS.has(tool) ? String(i.file_path || i.notebook_path || '') : '';
+  const normPath = rawPath ? normalizePosix(rawPath) : '';
+  const baseName = normPath ? path.posix.basename(normPath) : '';
+  const text = String(payload(tool, i) || '');
+  const where = tool === 'Bash' ? 'this command' : rawPath || 'this file';
+  const enforceLaunchGate = level === 'paranoid' || safeEnv.STORYTELLER_GATEKEEPER === '1';
+
+  // 3. Single-Owner .storyteller.json Gatekeeper
+  if (FILE_MUTATION_TOOLS.has(tool) && /(?:^|\/)\.storyteller\.json$/.test(normPath)) {
+    if (String(safeEnv.STORYTELLER_ROLE || '').trim().toLowerCase() === 'worker') {
+      return (
+        `storyteller blocked this ${tool} to .storyteller.json: worker subagents (STORYTELLER_ROLE=worker) cannot mutate .storyteller.json. ` +
+        'Submit proposals to .rainmaker-inbox.jsonl or return recommendations to Narrative Nate / Nora.'
+      );
+    }
+    const activePersona = String(safeEnv.CREW_ACTIVE_PERSONA || '').trim().toLowerCase();
+    if (activePersona && activePersona !== 'storyteller') {
+      return (
+        `storyteller blocked this ${tool} to .storyteller.json: single-owner isolation forbids cross-persona mutation (CREW_ACTIVE_PERSONA=${activePersona}). ` +
+        'Only StoryTeller (Narrative Nate / Nora) may write .storyteller.json.'
+      );
+    }
+
+    if (tool === 'Write') {
+      const badLedger = checkStorytellerJson(text, { enforceLaunchGate });
+      if (badLedger) {
+        return (
+          `storyteller blocked this Write to .storyteller.json: ${badLedger}. ` +
+          'Keep .storyteller.json strictly censored, enclave-isolated, copy-lock compliant, and launch-verified.'
+        );
+      }
+    } else {
+      const simulated = simulateOnDiskEdit(tool, i, effectiveCwd);
+      const badEdit = simulated !== null
+        ? checkStorytellerJson(simulated, { enforceLaunchGate })
+        : checkStorytellerFragment(text, enforceLaunchGate);
+      if (badEdit) {
+        return `storyteller blocked this ${tool} to .storyteller.json: ${badEdit}.`;
+      }
+    }
+  }
+
+  // 4. Sibling 12 Single-Owner Crew Stores Isolation & Censorship
+  if (FILE_MUTATION_TOOLS.has(tool) && SIBLING_STORE_SET.has(baseName)) {
+    const activePersona = String(safeEnv.CREW_ACTIVE_PERSONA || '').trim().toLowerCase();
+    const ensembleInfo = detectCrewEnsemble('storyteller', effectiveCwd, safeEnv);
+    if (activePersona === 'storyteller' || !ensembleInfo.isEnsemble) {
+      return (
+        `storyteller blocked this ${tool} to sibling Crew store (${baseName}): single-owner isolation forbids mutating sibling stores. ` +
+        'Append censored < 4096-byte LF-only proposals to .rainmaker-inbox.jsonl instead.'
+      );
+    }
+    if (text) {
+      const badSibling = tool === 'Write'
+        ? checkCrewStoreJson(text, normPath)
+        : (hasSensitiveText(text)
+          ? `censorship gate blocked: ${baseName} contains a forbidden URL, internal hostname, IP address, email, secret/token, or absolute local path`
+          : null);
+      if (badSibling) {
+        return (
+          `storyteller blocked this ${tool} to sibling Crew store (${baseName}): ${badSibling}. ` +
+          'Crew stores must never contain secrets, URLs, internal hostnames, IPs, emails, or absolute local paths.'
+        );
+      }
+    }
+  }
+
+  // 5. Lock-Free .rainmaker-inbox.jsonl Guard
+  if (FILE_MUTATION_TOOLS.has(tool) && baseName === RAINMAKER_INBOX_FILE) {
+    if (tool === 'Write') {
+      const badInbox = checkCrewStoreJson(text, RAINMAKER_INBOX_FILE);
+      if (badInbox) {
+        return `storyteller blocked this Write to .rainmaker-inbox.jsonl: ${badInbox}.`;
+      }
+    } else if (text) {
+      if (text.includes('\r')) {
+        return `storyteller blocked this ${tool} to .rainmaker-inbox.jsonl: strict LF-only line endings required (CRLF rejected).`;
+      }
+      if (hasSensitiveText(text)) {
+        return `storyteller blocked this ${tool} to .rainmaker-inbox.jsonl: censorship gate blocked forbidden URL, internal hostname, IP, email, secret/token, or absolute local path.`;
+      }
+      for (const line of text.split('\n')) {
+        if (!line.trim()) continue;
+        const byteLen = Buffer.byteLength(`${line}\n`, 'utf8');
+        if (byteLen >= MAX_JSONL_BYTES) {
+          return `storyteller blocked this ${tool} to .rainmaker-inbox.jsonl: line (${byteLen} bytes) violates strict < ${MAX_JSONL_BYTES}-byte limit.`;
+        }
+        let srcEnclave = 'commercial';
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed && typeof parsed === 'object') {
+            srcEnclave = parsed.enclave || parsed.scope || 'commercial';
+          }
+        } catch {
+          // Non-JSON fragment; still check regulated markers below
+        }
+        const compErr = assertCompartmentSafe(srcEnclave, 'commercial', line);
+        if (compErr) {
+          return `storyteller blocked this ${tool} to .rainmaker-inbox.jsonl: ${compErr}.`;
+        }
+      }
+    }
+  }
+
+  // 6. Direct $CREW_CONFIG_DIR Memory Path Guard
+  const memBlock = findMemoryPathGuard(tool, i, text);
+  if (memBlock) return memBlock;
+
+  if (!text) return null;
+
+  // 7. Hardcoded Secrets Guard (never echoes raw secret value)
+  const secret = findSecret(text, level);
+  if (secret) {
+    return (
+      `storyteller blocked this ${tool}: it contains a ${secret.kind} (${where}, line ${secret.line}). ` +
+      'Secrets never go in code, commands, logs, memory files, or crew ledgers. Read from environment variables or a secret store, or switch to /storyteller lite if intentional.'
+    );
+  }
+
+  // 8/9. Paranoid Unsafe Shell & TLS Operations
+  if (level === 'paranoid') {
+    const unsafe = findUnsafe(text, tool === 'Bash' ? UNSAFE_SHELL : UNSAFE_CODE);
+    if (unsafe) {
+      return `storyteller (paranoid) blocked this ${tool}: ${unsafe.kind} (${where}, line ${unsafe.line}).`;
+    }
+  }
+
+  return null;
+}
+
+module.exports = {
+  check,
+  findSecret,
+  findVibesTamper,
+  findCrewControlTamper,
+  findMemoryPathGuard,
+  payload,
+};
+
+if (require.main === module) {
+  (async () => {
+    if (process.env.STORYTELLER_GUARD === '0') return;
+    const input = await readInput();
+    const cwd = input.cwd || process.cwd();
+    const reason = check(input.tool_name, input.tool_input, readLevel(input.session_id), process.env, cwd);
+    if (reason) {
+      const kind = reason.includes('VIBES')
+        ? 'vibes-tamper'
+        : reason.includes('.crew.json')
+          ? 'crew-control-tamper'
+          : reason.includes('Memory Write Authority') || reason.includes('memory path')
+            ? 'memory-guard'
+            : reason.includes('.storyteller.json') || reason.includes('sibling Crew store') || reason.includes('.rainmaker-inbox.jsonl')
+              ? 'ledger-gatekeeper'
+              : reason.includes('(paranoid)')
+                ? 'unsafe-op'
+                : 'secret';
+      recordGuardBlock(input.session_id, kind, cwd);
+      emitDeny(reason);
+    }
+  })().finally(() => setTimeout(() => process.exit(0), 0));
+}
