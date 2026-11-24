@@ -19,9 +19,16 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const {
+  readSafeDescriptorFile,
+  getCrewConfigDir,
+  MAX_DESCRIPTOR_BYTES,
+} = require('../hooks/ensemble');
+const { writeAtomic } = require('../hooks/lib');
 
 const ROOT = path.resolve(__dirname, '..');
 const PLUGIN_ID = 'storyteller';
+const MAX_PRESENCE_LINE_BYTES = 4096;
 const REPO_SLUG = 'openasocket/StoryTeller';
 const REPO_URL = 'https://github.com/openasocket/StoryTeller';
 const REPO_GIT_URL = 'https://github.com/openasocket/StoryTeller.git';
@@ -33,6 +40,7 @@ const SYNC_ITEMS = [
   'LICENSE',
   'package.json',
   'plugin.json',
+  'crew-persona.json',
   'gemini-extension.json',
   '.claude-plugin',
   '.codex-plugin',
@@ -994,6 +1002,123 @@ function syncPiAndOpenCode(bins, home, version, opts) {
   return results;
 }
 
+// ---------------------------------------------------------------------------
+// §4.5 Dynamic Self-Describing Persona Manifest & Drop-In Presence Registry
+// ---------------------------------------------------------------------------
+
+function assertNotSymlinkIfExists(targetPath) {
+  try {
+    if (fs.lstatSync(targetPath).isSymbolicLink()) {
+      throw new Error(`refusing to write through symlink: ${targetPath}`);
+    }
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return;
+    throw err;
+  }
+}
+
+/**
+ * Validates repo-root `crew-persona.json` against §4.5 invariants, and on non-dry-run
+ * atomically writes ONLY `$CREW_CONFIG_DIR/registry/personas/storyteller.json` and appends
+ * a single `< 4096B` LF-only presence line to `$CREW_CONFIG_DIR/registry/presence.jsonl`.
+ * Writes nothing on `dryRun: true`.
+ */
+function registerPersonaPresence(options = {}) {
+  const env = options.env || process.env;
+  const dryRun = Boolean(options.dryRun);
+  const root = options.root || ROOT;
+  const expectedId = assertSafePluginId(options.pluginId || PLUGIN_ID, 'pluginId');
+  const descriptorPath = path.join(root, 'crew-persona.json');
+
+  const validation = readSafeDescriptorFile(descriptorPath, { strict: true });
+  if (!validation.ok) {
+    throw new Error(`Invalid crew-persona.json: ${validation.error}`);
+  }
+  const descriptor = validation.descriptor;
+  if (descriptor.id !== expectedId) {
+    throw new Error(`Invalid crew-persona.json: id must equal "${expectedId}", got "${descriptor.id}"`);
+  }
+  if (descriptor.storeFile !== `.${expectedId}.json`) {
+    throw new Error(`Invalid crew-persona.json: storeFile must equal ".${expectedId}.json"`);
+  }
+
+  const descriptorPayload = `${JSON.stringify(descriptor, null, 2)}\n`;
+  if (Buffer.byteLength(descriptorPayload, 'utf8') > MAX_DESCRIPTOR_BYTES) {
+    throw new Error(`Serialized crew-persona.json exceeds ${MAX_DESCRIPTOR_BYTES} bytes`);
+  }
+
+  const crewDir = getCrewConfigDir(env);
+  const registryDir = path.join(crewDir, 'registry');
+  const personasDir = path.join(registryDir, 'personas');
+  const personaFile = path.join(personasDir, `${descriptor.id}.json`);
+  const presenceFile = path.join(registryDir, 'presence.jsonl');
+
+  const commitSha =
+    typeof options.commitSha === 'string' && /^[0-9a-fA-F]{7,40}$/.test(options.commitSha)
+      ? options.commitSha.slice(0, 40)
+      : '';
+
+  const presenceRecord = {
+    schemaVersion: 1,
+    event: 'persona.registered',
+    id: descriptor.id,
+    handle: descriptor.handle,
+    version: descriptor.version,
+    kind: descriptor.kind,
+    squad: descriptor.squad,
+    pipelinePriority: descriptor.pipelinePriority,
+    storeFile: descriptor.storeFile,
+    wireEnvelope: descriptor.wireEnvelope,
+    themePosture: descriptor.themePosture,
+    enclaveAware: descriptor.enclaveAware,
+    harnessesDetected: Number(options.harnessesDetected) || 0,
+    ...(commitSha ? { commitSha } : {}),
+    timestampIso: new Date().toISOString(),
+  };
+
+  const presenceLine = `${JSON.stringify(presenceRecord)}\n`;
+  const presenceBytes = Buffer.byteLength(presenceLine, 'utf8');
+  if (presenceLine.includes('\r') || presenceLine.indexOf('\n') !== presenceLine.length - 1 || presenceBytes >= MAX_PRESENCE_LINE_BYTES) {
+    throw new Error(`Presence record violates strict < ${MAX_PRESENCE_LINE_BYTES}-byte LF-only invariant (${presenceBytes} bytes)`);
+  }
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      id: descriptor.id,
+      version: descriptor.version,
+      pipelinePriority: descriptor.pipelinePriority,
+      personaFile,
+      presenceFile,
+      presenceBytes,
+      action: `validated crew-persona.json (dry-run; would register ${descriptor.id}.json)`,
+    };
+  }
+
+  assertNotSymlinkIfExists(crewDir);
+  assertNotSymlinkIfExists(registryDir);
+  assertNotSymlinkIfExists(personasDir);
+  assertNotSymlinkIfExists(personaFile);
+  assertNotSymlinkIfExists(presenceFile);
+
+  fs.mkdirSync(personasDir, { recursive: true, mode: 0o700 });
+  writeAtomic(personaFile, descriptorPayload);
+  fs.appendFileSync(presenceFile, presenceLine, { encoding: 'utf8', mode: 0o600 });
+
+  return {
+    ok: true,
+    dryRun: false,
+    id: descriptor.id,
+    version: descriptor.version,
+    pipelinePriority: descriptor.pipelinePriority,
+    personaFile,
+    presenceFile,
+    presenceBytes,
+    action: `registered ${descriptor.id}.json & appended presence.jsonl (${presenceBytes}B)`,
+  };
+}
+
 function syncAllHarnesses(options = {}) {
   const env = options.env || process.env;
   const dryRun = Boolean(options.dryRun);
@@ -1035,11 +1160,22 @@ function syncAllHarnesses(options = {}) {
     ...syncPiAndOpenCode(bins, home, version, opts),
   ];
 
+  const harnessesDetected = results.filter((r) => r.detected).length;
+  const registry = registerPersonaPresence({
+    env,
+    dryRun,
+    root: ROOT,
+    pluginId: PLUGIN_ID,
+    commitSha,
+    harnessesDetected,
+  });
+
   return {
     version,
     platform: `${process.platform} (${os.arch()})`,
     dryRun,
     results,
+    registry,
   };
 }
 
@@ -1052,6 +1188,9 @@ function formatSyncReport(report) {
     const icon = r.detected ? '✓' : '○';
     const name = r.harness.padEnd(20, ' ');
     lines.push(`  ${icon} ${name} : ${r.action}`);
+  }
+  if (report.registry) {
+    lines.push(`  ✓ ${'Crew Registry'.padEnd(20, ' ')} : ${report.registry.action}`);
   }
   lines.push('─'.repeat(86));
   const updatedCount = report.results.filter((r) => r.detected).length;
@@ -1079,6 +1218,7 @@ module.exports = {
   REPO_GIT_URL,
   SYNC_ITEMS,
   SAFE_PLUGIN_ID_RE,
+  MAX_PRESENCE_LINE_BYTES,
   scrubChildEnv,
   findBinaryOnPath,
   resolveCmdShim,
@@ -1087,6 +1227,7 @@ module.exports = {
   stripTomlCommentOutsideQuotes,
   mergeGrokEnabledPluginsToml,
   pruneSupersededCaches,
+  registerPersonaPresence,
   syncAllHarnesses,
   formatSyncReport,
 };

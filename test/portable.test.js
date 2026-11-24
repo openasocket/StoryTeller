@@ -27,6 +27,7 @@ test('repository layout includes all required core, 8-harness, skill, subagent, 
     'CREW_PROTOCOL.md',
     'LICENSE',
     'package.json',
+    'crew-persona.json',
     '.storyteller.json',
     'favicon.ico',
     // All 8 harness manifests & native extensions
@@ -79,6 +80,7 @@ test('repository layout includes all required core, 8-harness, skill, subagent, 
   // Validate all JSON manifests parse cleanly
   const jsonFiles = [
     'package.json',
+    'crew-persona.json',
     '.storyteller.json',
     'plugin.json',
     'skills/plugin.json',
@@ -591,4 +593,95 @@ test('install-all.js syncAllHarnesses({ dryRun: true, env }) reports all 8 harne
   const formatted = installer.formatSyncReport(report);
   assert.ok(formatted.includes('DRY RUN'));
   assert.ok(formatted.includes('8 compatible agent harnesses'));
+  assert.ok(report.registry && report.registry.dryRun === true);
+  assert.equal(
+    fs.existsSync(path.join(home, '.config', 'crew', 'registry')),
+    false,
+    'dryRun must write nothing to $CREW_CONFIG_DIR/registry/'
+  );
+});
+
+test('crew-persona.json matches §4.5 schema and install-all.js registers storyteller.json atomically + <4096B LF-only presence.jsonl', (t) => {
+  const pkg = JSON.parse(readText('package.json'));
+  const manifest = JSON.parse(readText('crew-persona.json'));
+  const skillDirs = fs
+    .readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .sort();
+
+  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(manifest.id, 'storyteller');
+  assert.equal(manifest.handle, 'StoryTeller');
+  assert.equal(manifest.version, pkg.version);
+  assert.equal(manifest.kind, 'universal');
+  assert.equal(manifest.squad, 'growth');
+  assert.equal(manifest.pipelinePriority, 80);
+  assert.equal(manifest.storeFile, '.storyteller.json');
+  assert.equal(manifest.wireEnvelope, '[STORYTELLER-LAUNCH]');
+  assert.deepEqual(manifest.alterEgos, [
+    { id: 'nate', name: 'Narrative Nate' },
+    { id: 'nora', name: 'Narrative Nora' },
+  ]);
+  assert.equal(manifest.themePosture, 'dual-adaptive');
+  assert.deepEqual(manifest.gates, ['Differentiated', 'Proof-Backed', 'Attribution-Wired']);
+  assert.equal(manifest.memoryNamespace, 'memory/agents/storyteller');
+  assert.equal(manifest.enclaveAware, true);
+  assert.equal(manifest.installerScript, 'scripts/install-all.js');
+  assert.deepEqual([...manifest.skills].sort(), skillDirs);
+  assert.ok(installer.SYNC_ITEMS.includes('crew-persona.json'));
+
+  const home = makeTempDir('storyteller-registry-');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const crewDir = path.join(home, 'crew-config');
+  const env = { HOME: home, USERPROFILE: home, CREW_CONFIG_DIR: crewDir, PATH: '' };
+
+  // Pre-seed a sibling persona descriptor to verify StoryTeller only writes its own file
+  const personasDir = path.join(crewDir, 'registry', 'personas');
+  fs.mkdirSync(personasDir, { recursive: true });
+  const siblingPath = path.join(personasDir, 'rainmaker.json');
+  const siblingContent = JSON.stringify({ schemaVersion: 1, id: 'rainmaker', storeFile: '.rainmaker.json' }) + '\n';
+  fs.writeFileSync(siblingPath, siblingContent, 'utf8');
+
+  // 1. Dry-run writes NOTHING
+  const dryRes = installer.registerPersonaPresence({ env, dryRun: true });
+  assert.equal(dryRes.ok, true);
+  assert.equal(dryRes.dryRun, true);
+  assert.equal(fs.existsSync(path.join(personasDir, 'storyteller.json')), false);
+  assert.equal(fs.existsSync(path.join(crewDir, 'registry', 'presence.jsonl')), false);
+
+  // 2. Live registration writes ONLY storyteller.json atomically + appends <4096B LF-only presence.jsonl
+  const liveRes = installer.registerPersonaPresence({ env, dryRun: false, harnessesDetected: 2 });
+  assert.equal(liveRes.ok, true);
+  assert.equal(liveRes.dryRun, false);
+  const writtenPath = path.join(personasDir, 'storyteller.json');
+  assert.equal(fs.existsSync(writtenPath), true);
+  assert.equal(fs.lstatSync(writtenPath).isSymbolicLink(), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(writtenPath, 'utf8')), manifest);
+  // Sibling descriptor left completely untouched
+  assert.equal(fs.readFileSync(siblingPath, 'utf8'), siblingContent);
+
+  const presencePath = path.join(crewDir, 'registry', 'presence.jsonl');
+  const presenceRaw = fs.readFileSync(presencePath, 'utf8');
+  assert.equal(presenceRaw.includes('\r'), false, 'presence.jsonl must be LF-only');
+  const lines = presenceRaw.split('\n').filter(Boolean);
+  assert.equal(lines.length, 1);
+  assert.ok(Buffer.byteLength(`${lines[0]}\n`, 'utf8') < 4096, 'presence.jsonl line must be strictly < 4096 bytes');
+  const parsedLine = JSON.parse(lines[0]);
+  assert.equal(parsedLine.id, 'storyteller');
+  assert.equal(parsedLine.storeFile, '.storyteller.json');
+  assert.equal(parsedLine.pipelinePriority, 80);
+
+  // 3. Invalid crew-persona.json fails closed
+  const badRoot = makeTempDir('storyteller-bad-manifest-');
+  t.after(() => fs.rmSync(badRoot, { recursive: true, force: true }));
+  fs.writeFileSync(
+    path.join(badRoot, 'crew-persona.json'),
+    JSON.stringify({ schemaVersion: 1, id: 'crew', storeFile: '.crew.json' }),
+    'utf8'
+  );
+  assert.throws(
+    () => installer.registerPersonaPresence({ env, dryRun: true, root: badRoot }),
+    /Invalid crew-persona\.json/
+  );
 });

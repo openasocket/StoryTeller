@@ -13,7 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readInput, readLevel, recordGuardBlock, emitDeny } = require('./lib');
-const { detectCrewEnsemble } = require('./ensemble');
+const { getDynamicSiblingStores } = require('./ensemble');
 const {
   STORYTELLER_FILE,
   RAINMAKER_INBOX_FILE,
@@ -82,6 +82,94 @@ const CREW_CONTROL_SHELL =
 
 const SIBLING_STORE_SET = new Set(Object.values(CREW_PEER_FILES));
 const FILE_MUTATION_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildFileTamperShellRegex(fileName) {
+  const esc = escapeRegExp(fileName);
+  return new RegExp(
+    `\\b(?:rm|rmdir|unlink|mv|cp|truncate|dd|shred|tee|chmod|chown|chattr|touch|install|ln|sponge)\\b[^\\n;&|]*(?:^|[\\s/'":=\\x60])${esc}(?=\\s|$|[;&|"'\\x60:.])` +
+      `|(?:>|>>|>\\|)\\s*['"]?[^\\s;&|'"]*${esc}(?=\\s|$|[;&|"'\\x60:.])` +
+      `|\\b(?:sed|perl|ruby)\\b[^\\n;&|]*(?:\\s-i|\\s--in-place)\\b[^\\n;&|]*${esc}(?=\\s|$|[;&|"'\\x60:.])` +
+      `|\\bgit\\s+(?:rm|mv|clean|checkout|restore)\\b[^\\n;&|]*${esc}(?=\\s|$|[;&|"'\\x60:.])` +
+      `|\\b(?:writeFile(?:Sync)?|appendFile(?:Sync)?|unlink(?:Sync)?|rm(?:Sync)?|rmdir(?:Sync)?|rename(?:Sync)?|truncate(?:Sync)?|createWriteStream|shutil\\.rmtree|os\\.remove|os\\.unlink|os\\.rename|write_text|write_bytes)\\b[^\\n]*${esc}` +
+      `|\\bopen\\s*\\([^\\n)]*${esc}[^\\n)]*,\\s*['"][wax+][^'"]*['"]`,
+    'i'
+  );
+}
+
+/**
+ * Resolves ALL sibling single-owner Crew stores (built-in 12 fallback merged with
+ * dynamically loaded `$CREW_CONFIG_DIR/registry/personas/*.json` stores, excluding `.storyteller.json`).
+ */
+function resolveSiblingStores(env = process.env) {
+  const map = new Map();
+  for (const [ownerId, fileName] of Object.entries(CREW_PEER_FILES)) {
+    if (ownerId && ownerId !== 'storyteller' && fileName) {
+      map.set(String(fileName).toLowerCase(), ownerId);
+    }
+  }
+  try {
+    const dynamicMap = getDynamicSiblingStores('storyteller', env);
+    if (dynamicMap instanceof Map) {
+      for (const [fileName, ownerId] of dynamicMap.entries()) {
+        if (ownerId && ownerId !== 'storyteller' && fileName) {
+          map.set(String(fileName).toLowerCase(), ownerId);
+        }
+      }
+    }
+  } catch {
+    // Fail-closed with built-in fallback map
+  }
+  return map;
+}
+
+function findSiblingStoreMutation(tool, input, siblingStores) {
+  const i = input || {};
+  if (!siblingStores || siblingStores.size === 0) return null;
+
+  if (FILE_MUTATION_TOOLS.has(tool)) {
+    const rawPath = String(i.file_path || i.notebook_path || '');
+    if (!rawPath) return null;
+    const norm = normalizePosix(rawPath);
+    const segments = String(norm).split('/').filter(Boolean);
+    const lastSeg = segments.length > 0 ? normalizeSegmentForPolicy(segments[segments.length - 1]) : '';
+    if (lastSeg && siblingStores.has(lastSeg)) {
+      return {
+        storeFile: lastSeg,
+        ownerId: siblingStores.get(lastSeg),
+        where: rawPath,
+        line: 1,
+      };
+    }
+    return null;
+  }
+
+  if (tool === 'Bash') {
+    const rawCmd = stripInvisibleChars(String(i.command || ''));
+    if (!rawCmd) return null;
+    const lowerCmd = rawCmd.toLowerCase();
+    for (const [storeFile, ownerId] of siblingStores.entries()) {
+      if (!lowerCmd.includes(storeFile)) continue;
+      const tokenRe = new RegExp(`[^\\s;&|"'` + '`' + `<>]*${escapeRegExp(storeFile)}[^\\s;&|"'` + '`' + `<>]*`, 'gi');
+      const normCmd = rawCmd.replace(tokenRe, (m) => normalizePosix(m));
+      const tamperRe = buildFileTamperShellRegex(storeFile);
+      const m = tamperRe.exec(normCmd);
+      if (m) {
+        return {
+          storeFile,
+          ownerId,
+          where: 'this command',
+          line: lineOf(normCmd, m.index),
+        };
+      }
+    }
+  }
+
+  return null;
+}
 
 function lineOf(text, index) {
   return text.slice(0, index).split('\n').length;
@@ -463,25 +551,27 @@ function check(tool, input, level, env = process.env, cwd = process.cwd()) {
     }
   }
 
-  // 4. Sibling 12 Single-Owner Crew Stores Isolation & Censorship
-  if (FILE_MUTATION_TOOLS.has(tool) && SIBLING_STORE_SET.has(baseName)) {
+  // 4. Sibling Single-Owner Crew Stores Isolation & Censorship (12 built-in + dynamic registry personas)
+  const siblingStores = resolveSiblingStores(safeEnv);
+  const siblingHit = findSiblingStoreMutation(tool, i, siblingStores);
+  if (siblingHit) {
     const activePersona = String(safeEnv.CREW_ACTIVE_PERSONA || '').trim().toLowerCase();
-    const ensembleInfo = detectCrewEnsemble('storyteller', effectiveCwd, safeEnv);
-    if (activePersona === 'storyteller' || !ensembleInfo.isEnsemble) {
+    if (!activePersona || activePersona !== siblingHit.ownerId) {
       return (
-        `storyteller blocked this ${tool} to sibling Crew store (${baseName}): single-owner isolation forbids mutating sibling stores. ` +
+        `storyteller blocked this ${tool} to sibling Crew store (${siblingHit.storeFile}, owner=${siblingHit.ownerId}): ` +
+        'single-owner isolation forbids mutating sibling stores. ' +
         'Append censored < 4096-byte LF-only proposals to .rainmaker-inbox.jsonl instead.'
       );
     }
-    if (text) {
+    if (FILE_MUTATION_TOOLS.has(tool) && text) {
       const badSibling = tool === 'Write'
         ? checkCrewStoreJson(text, normPath)
         : (hasSensitiveText(text)
-          ? `censorship gate blocked: ${baseName} contains a forbidden URL, internal hostname, IP address, email, secret/token, or absolute local path`
+          ? `censorship gate blocked: ${siblingHit.storeFile} contains a forbidden URL, internal hostname, IP address, email, secret/token, or absolute local path`
           : null);
       if (badSibling) {
         return (
-          `storyteller blocked this ${tool} to sibling Crew store (${baseName}): ${badSibling}. ` +
+          `storyteller blocked this ${tool} to sibling Crew store (${siblingHit.storeFile}): ${badSibling}. ` +
           'Crew stores must never contain secrets, URLs, internal hostnames, IPs, emails, or absolute local paths.'
         );
       }
@@ -557,6 +647,8 @@ module.exports = {
   findVibesTamper,
   findCrewControlTamper,
   findMemoryPathGuard,
+  resolveSiblingStores,
+  findSiblingStoreMutation,
   payload,
 };
 

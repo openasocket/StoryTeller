@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "storyteller",
+  "handle": "StoryTeller",
+  "version": "0.1.0",
+  "kind": "universal",
+  "squad": "growth",
+  "pipelinePriority": 80,
+  "storeFile": ".storyteller.json",
+  "wireEnvelope": "[STORYTELLER-LAUNCH]",
+  "alterEgos": [
+    {
+      "id": "nate",
+      "name": "Narrative Nate"
+    },
+    {
+      "id": "nora",
+      "name": "Narrative Nora"
+    }
+  ],
+  "themePosture": "dual-adaptive",
+  "gates": [
+    "Differentiated",
+    "Proof-Backed",
+    "Attribution-Wired"
+  ],
+  "pushbackDomain": "Unverified marketing claims, generic positioning, unattributed launch funnels",
+  "skills": [
+    "storyteller",
+    "storyteller-icp",
+    "storyteller-copy",
+    "storyteller-seo",
+    "storyteller-launch",
+    "storyteller-memory"
+  ],
+  "memoryNamespace": "memory/agents/storyteller",
+  "enclaveAware": true,
+  "installerScript": "scripts/install-all.js"
+}
