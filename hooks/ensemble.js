@@ -560,6 +560,13 @@ function detectCrewEnsemble(selfId = 'storyteller', cwd = process.cwd(), env = p
       detected.add(id);
       continue;
     }
+    // Cursor IDE / CLI (.cursor/plugins/<id> & .cursor/skills/<id>)
+    const _cursorBase = (safeEnv && safeEnv.CURSOR_CONFIG_DIR) ? path.resolve(String(safeEnv.CURSOR_CONFIG_DIR)) : path.join(home, '.cursor');
+    if (fs.existsSync(path.join(_cursorBase, 'plugins', id)) || fs.existsSync(path.join(_cursorBase, 'skills', id))) {
+      detected.add(id);
+      continue;
+    }
+
     // 10. Repo-local single-owner .<id>.json stores
     if (cwd && persona.storeFile && fs.existsSync(path.join(cwd, persona.storeFile))) {
       detected.add(id);

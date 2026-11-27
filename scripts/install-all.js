@@ -19,6 +19,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { syncCursorHarness, mergeCursorHooksJson } = require('./cursor-sync');
 const {
   readSafeDescriptorFile,
   getCrewConfigDir,
@@ -43,6 +44,8 @@ const SYNC_ITEMS = [
   'crew-persona.json',
   'gemini-extension.json',
   '.claude-plugin',
+  '.cursor-plugin',
+  'rules',
   '.codex-plugin',
   '.crew',
   '.github',
@@ -1158,6 +1161,7 @@ function syncAllHarnesses(options = {}) {
     syncGeminiCli(bins.gemini, home, version, opts),
     syncCopilotCli(bins.copilot, home, version, opts),
     ...syncPiAndOpenCode(bins, home, version, opts),
+    syncCursorHarness({ rootDir: ROOT, pluginId: 'storyteller', version, env, home, dryRun, syncItems: SYNC_ITEMS }),
   ];
 
   const harnessesDetected = results.filter((r) => r.detected).length;
@@ -1213,6 +1217,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  syncCursorHarness,
+  mergeCursorHooksJson,
   REPO_SLUG,
   REPO_URL,
   REPO_GIT_URL,
