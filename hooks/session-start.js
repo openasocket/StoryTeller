@@ -1,4 +1,5 @@
 'use strict';
+const _act = require('./activation');
 // SessionStart: load the StoryTeller (Narrative Nate / Nora) ruleset for this session's level and persona,
 // adapt rules cleanly for Singleton vs. 13-Persona Multi-Peer Ensemble mode, inject the compact
 // .storyteller.json digest (<= 800 tokens / <= 3200 chars, zero raw JSON dumps), and attach the
@@ -13,15 +14,33 @@ const {
   rules,
   detectCrewEnsemble,
   formatEnsembleRules,
+  defaultLevel,
+  stateDir,
 } = require('./lib');
 const { readLedger, formatLedgerContext } = require('./ledger');
 const { selectMemoryForTurn } = require('./memory');
 
 (async () => {
   const input = await readInput();
-  const level = readLevel(input.session_id);
-  try { writeLevel(input.session_id, level); } catch { /* best-effort */ }
-  if (level === 'off') return;
+  const _sid = input.session_id || input.sessionId || '';
+  const _cwd0 = input.cwd || process.cwd();
+  const _sDir = typeof stateDir === 'function' ? stateDir(process.env) : null;
+  const _actRes = _act.resolveActivation('storyteller', _sid, process.env, {
+    personaStateDir: _sDir,
+    defaultLevelFn: typeof defaultLevel === 'function' ? defaultLevel : null,
+  });
+  if (!_actRes.active) return;
+  const level = _actRes.level;
+  try { writeLevel(_sid, level); } catch { /* best-effort */ }
+  const _ensCheck = detectCrewEnsemble('storyteller', _cwd0, process.env);
+  if (_actRes.mode === 'crew') {
+    if (_ensCheck.isEnsembleLeader || (_ensCheck.installedPeers && _ensCheck.installedPeers.length <= 1)) {
+      const roster = _act.formatCrewRosterBanner(_ensCheck, level);
+      if (roster) emitContext('SessionStart', roster);
+    }
+    return;
+  }
+  _act.markHydrated('storyteller', _sid, _sDir);
 
   const cwd = input.cwd || process.cwd();
   const cfg = readLedger(cwd, process.env);

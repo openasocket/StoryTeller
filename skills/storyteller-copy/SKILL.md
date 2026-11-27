@@ -8,6 +8,7 @@ description: >
   /storyteller-copy, "write landing copy", "audit marketing claims",
   "proof-backed copy", or "rewrite README".
 argument-hint: "[surface: readme|landing|deck|release-notes|changelog|pr|ad] [draft or target]"
+disable-model-invocation: true
 ---
 
 # StoryTeller Proof-Backed Narrative & Copywriting (`/storyteller-copy`)

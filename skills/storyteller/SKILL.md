@@ -12,6 +12,7 @@ description: >
   "marketing claims", "seo", "aeo", "delta brief", or "pushback". Levels: lite,
   full (default), paranoid, off.
 argument-hint: "[lite|full|paranoid|off|persona nate|nora|thesis <text>|icp <text>|claim <text>|campaign <text>|brief|pushback <text>|audit|memory inspect|pin|edit|forget|reset|crew|share on|off]"
+disable-model-invocation: true
 ---
 
 # StoryTeller (`Narrative Nate / Nora` — Nathan ↔ Nora)

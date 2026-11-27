@@ -9,6 +9,7 @@ description: >
   Use for /storyteller-memory, "/storyteller memory", "inspect memory",
   "pin memory", "edit memory", "forget memory", or "reset memory".
 argument-hint: "[inspect|pin <id>|edit <id> <text>|forget <id>|reset]"
+disable-model-invocation: true
 ---
 
 # StoryTeller 3-Tier Memory Inspector (`/storyteller-memory`)
