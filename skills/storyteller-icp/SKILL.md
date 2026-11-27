@@ -8,6 +8,7 @@ description: >
   rejecting feature-soup copy. Use for /storyteller-icp, "define icp",
   "positioning wedge", "who is the buyer", or "fix feature soup".
 argument-hint: "[product, feature, or target segment]"
+disable-model-invocation: true
 ---
 
 # StoryTeller ICP & Joint Market Positioning (`/storyteller-icp`)

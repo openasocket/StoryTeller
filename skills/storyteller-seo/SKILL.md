@@ -7,6 +7,7 @@ description: >
   organic-before-paid discipline. Use for /storyteller-seo, "seo strategy",
   "aeo", "organic discovery", "topic clusters", or "search positioning".
 argument-hint: "[topic, cluster, or discovery surface]"
+disable-model-invocation: true
 ---
 
 # StoryTeller SEO / AEO & Compounding Organic Discovery (`/storyteller-seo`)

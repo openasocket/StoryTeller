@@ -38,9 +38,11 @@ function makeIsolatedEnv(baseDir, extra = {}) {
 
 function runHookProcess(scriptRelPath, stdinPayload, env, cwd) {
   const scriptPath = path.join(ROOT, scriptRelPath);
+  const effEnv = { ...(env || {}) };
+  if (!effEnv.CREW_ACTIVE_PERSONA && !effEnv.CREW_SOLO_PERSONA && !effEnv.CREW_ENABLED && !effEnv.STORYTELLER_LEVEL) effEnv.CREW_ACTIVE_PERSONA = 'storyteller';
   return spawnSync(process.execPath, [scriptPath], {
     cwd: cwd || ROOT,
-    env,
+    env: effEnv,
     input: JSON.stringify(stdinPayload || {}),
     encoding: 'utf8',
     timeout: 10000,

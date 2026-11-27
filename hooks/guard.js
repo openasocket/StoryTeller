@@ -1,4 +1,5 @@
 'use strict';
+const _act = require('./activation');
 // PreToolUse gatekeeper guard for StoryTeller (Narrative Nate / Nora):
 //   full:     blocks immutable VIBES .ai-audit/ tampering, .crew.json writes/deletions,
 //             single-owner .storyteller.json violations (worker role, cross-persona, censorship,
@@ -12,7 +13,9 @@
 
 const fs = require('fs');
 const path = require('path');
-const { readInput, readLevel, recordGuardBlock, emitDeny } = require('./lib');
+const { readInput, readLevel, recordGuardBlock, emitDeny,   stateDir,
+  defaultLevel,
+} = require('./lib');
 const { getDynamicSiblingStores } = require('./ensemble');
 const {
   STORYTELLER_FILE,
@@ -656,8 +659,15 @@ if (require.main === module) {
   (async () => {
     if (process.env.STORYTELLER_GUARD === '0') return;
     const input = await readInput();
+    const _sid = input.session_id || input.sessionId || '';
+    const _sDir = typeof stateDir === 'function' ? stateDir(process.env) : null;
+    const _actRes = _act.resolveActivation('storyteller', _sid, process.env, {
+      personaStateDir: _sDir,
+      defaultLevelFn: typeof defaultLevel === 'function' ? defaultLevel : null,
+    });
+    if (!_actRes.active) return;
     const cwd = input.cwd || process.cwd();
-    const reason = check(input.tool_name, input.tool_input, readLevel(input.session_id), process.env, cwd);
+    const reason = check(input.tool_name, input.tool_input, _actRes.level, process.env, cwd);
     if (reason) {
       const kind = reason.includes('VIBES')
         ? 'vibes-tamper'

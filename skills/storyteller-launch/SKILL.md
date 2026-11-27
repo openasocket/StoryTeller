@@ -9,6 +9,7 @@ description: >
   /storyteller-launch, "launch plan", "launch funnel", "campaign brief",
   "paid spend", or "gtm handoff".
 argument-hint: "[campaign id, release, or launch channel plan]"
+disable-model-invocation: true
 ---
 
 # StoryTeller Attribution-Wired Launch Funnels (`/storyteller-launch`)

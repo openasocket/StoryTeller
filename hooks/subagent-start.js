@@ -1,4 +1,5 @@
 'use strict';
+const _act = require('./activation');
 // SubagentStart: session context never reaches spawned child subagents automatically,
 // so hand them the active StoryTeller (Narrative Nate / Nora) ruleset (adapted for Singleton vs.
 // 13-Persona Ensemble mode), compact .storyteller.json digest (<= 800 tokens), and bounded
@@ -13,6 +14,8 @@ const {
   rules,
   detectCrewEnsemble,
   formatEnsembleRules,
+  stateDir,
+  defaultLevel,
 } = require('./lib');
 const { readLedger, formatLedgerContext } = require('./ledger');
 const { selectMemoryForTurn } = require('./memory');
@@ -20,8 +23,25 @@ const { selectMemoryForTurn } = require('./memory');
 (async () => {
   if (process.env.STORYTELLER_SUBAGENTS === '0') return;
   const input = await readInput();
-  const level = readLevel(input.session_id);
-  if (level === 'off') return;
+  const _sid = input.session_id || input.sessionId || '';
+  const _cwd0 = input.cwd || process.cwd();
+  const _ens0 = detectCrewEnsemble('storyteller', _cwd0, process.env);
+  if (_act.isSubagentUtilityOrSibling('storyteller', input, _ens0)) return;
+  const _selfSub = _act.isSubagentTargetingSelf('storyteller', input);
+  const _sDir = typeof stateDir === 'function' ? stateDir(process.env) : null;
+  const _actRes = _act.resolveActivation('storyteller', _sid, process.env, {
+    personaStateDir: _sDir,
+    defaultLevelFn: typeof defaultLevel === 'function' ? defaultLevel : null,
+  });
+  if (!_selfSub && !_actRes.active) return;
+  const level = _actRes.active ? _actRes.level : (typeof defaultLevel === 'function' && defaultLevel(process.env) !== 'off' ? defaultLevel(process.env) : 'full');
+  if (!_selfSub && _actRes.mode === 'crew') {
+    if (_ens0.isEnsembleLeader || (_ens0.installedPeers && _ens0.installedPeers.length <= 1)) {
+      const roster = _act.formatCrewRosterBanner(_ens0, level);
+      if (roster) emitContext('SubagentStart', roster);
+    }
+    return;
+  }
 
   const cwd = input.cwd || process.cwd();
   const cfg = readLedger(cwd, process.env);
