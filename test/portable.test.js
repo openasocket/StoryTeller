@@ -602,7 +602,7 @@ test('install-all.js syncAllHarnesses({ dryRun: true, env }) reports all 8 harne
   const report = installer.syncAllHarnesses({ dryRun: true, autoPull: false, env: isolatedEnv });
   assert.equal(report.dryRun, true);
   assert.equal(typeof report.version, 'string');
-  assert.equal(report.results.length, 8, 'must report all 8 supported harnesses');
+  assert.equal(report.results.length, 9, 'must report all 9 supported harnesses');
 
   const harnessNames = report.results.map((r) => r.harness);
   assert.deepEqual(harnessNames, [
@@ -614,6 +614,7 @@ test('install-all.js syncAllHarnesses({ dryRun: true, env }) reports all 8 harne
     'GitHub Copilot CLI',
     'Pi / Oh My Pi',
     'OpenCode / Kilo',
+    'Cursor',
   ]);
 
   const claude = report.results.find((r) => r.harness === 'Claude Code');
@@ -625,7 +626,7 @@ test('install-all.js syncAllHarnesses({ dryRun: true, env }) reports all 8 harne
 
   const formatted = installer.formatSyncReport(report);
   assert.ok(formatted.includes('DRY RUN'));
-  assert.ok(formatted.includes('8 compatible agent harnesses'));
+  assert.ok(formatted.includes('9 compatible agent harnesses'));
   assert.ok(report.registry && report.registry.dryRun === true);
   assert.equal(
     fs.existsSync(path.join(home, '.config', 'crew', 'registry')),
