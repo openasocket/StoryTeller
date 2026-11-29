@@ -653,7 +653,7 @@ test('crew-persona.json matches §4.5 schema and install-all.js registers storyt
   assert.equal(manifest.squad, 'growth');
   assert.equal(manifest.pipelinePriority, 80);
   assert.equal(manifest.storeFile, '.storyteller.json');
-  assert.equal(manifest.wireEnvelope, '[STORYTELLER-LAUNCH]');
+  assert.equal(manifest.wireEnvelope, '[STORYTELLER-CAMPAIGN]');
   assert.deepEqual(manifest.alterEgos, [
     { id: 'nate', name: 'Narrative Nate' },
     { id: 'nora', name: 'Narrative Nora' },

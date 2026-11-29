@@ -7,7 +7,7 @@
   "squad": "growth",
   "pipelinePriority": 80,
   "storeFile": ".storyteller.json",
-  "wireEnvelope": "[STORYTELLER-LAUNCH]",
+  "wireEnvelope": "[STORYTELLER-CAMPAIGN]",
   "alterEgos": [
     {
       "id": "nate",
