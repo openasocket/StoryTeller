@@ -53,8 +53,9 @@ test('repository layout includes all required core, 8-harness, skill, subagent, 
     // Both subagents
     'agents/storyteller.md',
     'agents/storyteller-auditor.md',
-    // All 8 hook modules + Claude/Codex hook config
+    // All 9 hook modules + Claude/Codex hook config
     'hooks/lib.js',
+    'hooks/tooling.js',
     'hooks/memory.js',
     'hooks/ledger.js',
     'hooks/ensemble.js',

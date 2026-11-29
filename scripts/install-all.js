@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 'use strict';
+
+const { migrateCodexConfig } = require('./codex-config');
 // Cross-platform (Windows, macOS, Linux) hardened, hermetic auto-discovery installer & updater
 // for StoryTeller (Narrative Nate / Nora — Nathan <-> Nora).
 //
@@ -25,7 +27,11 @@ const {
   getCrewConfigDir,
   MAX_DESCRIPTOR_BYTES,
 } = require('../hooks/ensemble');
-const { writeAtomic } = require('../hooks/lib');
+const { writeAtomic, personaConfigPath } = require('../hooks/lib');
+const {
+  normalizeToolingMode,
+  resolveToolingIntegrationOptions,
+} = require('../hooks/tooling');
 
 const ROOT = path.resolve(__dirname, '..');
 const PLUGIN_ID = 'storyteller';
@@ -797,6 +803,7 @@ function syncClaudeCode(binPath, home, version, commitSha, opts) {
 }
 
 function syncCodex(binPath, home, version, opts) {
+  migrateCodexConfig({ home, env: opts.env, binary: binPath, dryRun: opts.dryRun });
   const codexRoot = (opts.env && opts.env.CODEX_HOME) || path.join(home, '.codex');
   const hasDir = fs.existsSync(codexRoot);
   if (!binPath && !hasDir) return { harness: 'OpenAI Codex', detected: false, action: 'skipped (not installed)' };
@@ -1122,11 +1129,141 @@ function registerPersonaPresence(options = {}) {
   };
 }
 
+function parseCliArgs(argv = process.argv.slice(2)) {
+  const opts = {
+    dryRun: false,
+    json: false,
+    autoPull: true,
+    sloptimizeMode: undefined,
+    graphNavigationMode: undefined,
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = String(argv[i] || '');
+    if (arg === '--dry-run') {
+      opts.dryRun = true;
+    } else if (arg === '--json') {
+      opts.json = true;
+    } else if (arg === '--no-pull') {
+      opts.autoPull = false;
+    } else if (arg === '--sloptimize') {
+      const next = argv[i + 1];
+      if (typeof next === 'string' && next.length > 0 && !next.startsWith('-')) {
+        opts.sloptimizeMode = normalizeToolingMode(next, '--sloptimize');
+        i += 1;
+      } else {
+        opts.sloptimizeMode = 'enabled';
+      }
+    } else if (arg === '--no-sloptimize') {
+      opts.sloptimizeMode = 'disabled';
+    } else if (arg.startsWith('--sloptimize=')) {
+      const val = arg.slice('--sloptimize='.length);
+      if (!val.trim()) {
+        throw new Error('Invalid --sloptimize: expected auto, enabled, or disabled');
+      }
+      opts.sloptimizeMode = normalizeToolingMode(val, '--sloptimize');
+    } else if (arg === '--graph-nav') {
+      const next = argv[i + 1];
+      if (typeof next === 'string' && next.length > 0 && !next.startsWith('-')) {
+        opts.graphNavigationMode = normalizeToolingMode(next, '--graph-nav');
+        i += 1;
+      } else {
+        opts.graphNavigationMode = 'enabled';
+      }
+    } else if (arg === '--no-graph-nav') {
+      opts.graphNavigationMode = 'disabled';
+    } else if (arg.startsWith('--graph-nav=')) {
+      const val = arg.slice('--graph-nav='.length);
+      if (!val.trim()) {
+        throw new Error('Invalid --graph-nav: expected auto, enabled, or disabled');
+      }
+      opts.graphNavigationMode = normalizeToolingMode(val, '--graph-nav');
+    }
+  }
+
+  return opts;
+}
+
+/**
+ * Persists resolved SlopTimize (`st`) & Graph Navigation modes to StoryTeller's standalone config
+ * (`$CREW_CONFIG_DIR/personas/storyteller/config.json`) without mutating sibling stores or
+ * `$CREW_CONFIG_DIR/registry.json`. Writes nothing on `dryRun: true`.
+ */
+function persistToolingConfig(options = {}) {
+  const env = options.env || process.env;
+  const dryRun = Boolean(options.dryRun);
+  const resolved = resolveToolingIntegrationOptions({ ...options, env });
+  const cfgPath = personaConfigPath(env);
+  const summary = `sloptimize=${resolved.sloptimize} · graph-nav=${resolved.graphNavigation}`;
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      persisted: false,
+      configPath: cfgPath,
+      ...resolved,
+      action: `dry-run (${summary}; would persist to personas/${PLUGIN_ID}/config.json)`,
+    };
+  }
+
+  const crewDir = getCrewConfigDir(env);
+  const personasDir = path.join(crewDir, 'personas');
+  const personaDir = path.join(personasDir, PLUGIN_ID);
+
+  assertNotSymlinkIfExists(crewDir);
+  assertNotSymlinkIfExists(personasDir);
+  assertNotSymlinkIfExists(personaDir);
+  assertNotSymlinkIfExists(cfgPath);
+
+  let existing = {};
+  try {
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      existing = parsed;
+    }
+  } catch {
+    existing = {};
+  }
+
+  const nextConfig = {
+    ...existing,
+    tooling: {
+      sloptimize: resolved.sloptimize,
+      graphNavigation: resolved.graphNavigation,
+      sloptimizePromptPath: resolved.sloptimizePromptPath,
+      graphNavigationPromptPath: resolved.graphNavigationPromptPath,
+      updatedAt: new Date().toISOString(),
+    },
+  };
+
+  fs.mkdirSync(personaDir, { recursive: true, mode: 0o700 });
+  writeAtomic(cfgPath, `${JSON.stringify(nextConfig, null, 2)}\n`);
+
+  return {
+    ok: true,
+    dryRun: false,
+    persisted: true,
+    configPath: cfgPath,
+    ...resolved,
+    action: `persisted ${summary} -> personas/${PLUGIN_ID}/config.json`,
+  };
+}
+
 function syncAllHarnesses(options = {}) {
   const env = options.env || process.env;
   const dryRun = Boolean(options.dryRun);
   const autoPull = options.autoPull !== false && !dryRun;
   const home = getHomeDir(env);
+
+  const tooling = persistToolingConfig({
+    env,
+    dryRun,
+    sloptimizeMode: options.sloptimizeMode,
+    graphNavigationMode: options.graphNavigationMode,
+    sloptimizePromptPath: options.sloptimizePromptPath,
+    graphNavigationPromptPath: options.graphNavigationPromptPath,
+  });
 
   const gitBin = findBinaryOnPath('git', env);
   if (autoPull && gitBin && fs.existsSync(path.join(ROOT, '.git'))) {
@@ -1180,6 +1317,7 @@ function syncAllHarnesses(options = {}) {
     dryRun,
     results,
     registry,
+    tooling,
   };
 }
 
@@ -1196,6 +1334,9 @@ function formatSyncReport(report) {
   if (report.registry) {
     lines.push(`  ✓ ${'Crew Registry'.padEnd(20, ' ')} : ${report.registry.action}`);
   }
+  if (report.tooling) {
+    lines.push(`  ✓ ${'Tooling Policy'.padEnd(20, ' ')} : ${report.tooling.action}`);
+  }
   lines.push('─'.repeat(86));
   const updatedCount = report.results.filter((r) => r.detected).length;
   lines.push(`  Harnesses updated : ${updatedCount} / ${report.results.length} compatible agent harnesses detected`);
@@ -1203,13 +1344,21 @@ function formatSyncReport(report) {
 }
 
 if (require.main === module) {
-  const args = process.argv.slice(2);
-  const dryRun = args.includes('--dry-run');
-  const asJson = args.includes('--json');
-  const noPull = args.includes('--no-pull');
+  let cliOpts;
+  try {
+    cliOpts = parseCliArgs(process.argv.slice(2));
+  } catch (err) {
+    process.stderr.write(`${err && err.message ? err.message : String(err)}\n`);
+    process.exit(1);
+  }
 
-  const report = syncAllHarnesses({ dryRun, autoPull: !noPull });
-  if (asJson) {
+  const report = syncAllHarnesses({
+    dryRun: cliOpts.dryRun,
+    autoPull: cliOpts.autoPull,
+    sloptimizeMode: cliOpts.sloptimizeMode,
+    graphNavigationMode: cliOpts.graphNavigationMode,
+  });
+  if (cliOpts.json) {
     process.stdout.write(JSON.stringify(report, null, 2) + '\n');
   } else {
     process.stdout.write(formatSyncReport(report) + '\n');
@@ -1225,6 +1374,10 @@ module.exports = {
   SYNC_ITEMS,
   SAFE_PLUGIN_ID_RE,
   MAX_PRESENCE_LINE_BYTES,
+  parseCliArgs,
+  normalizeToolingMode,
+  resolveToolingIntegrationOptions,
+  persistToolingConfig,
   scrubChildEnv,
   findBinaryOnPath,
   resolveCmdShim,
