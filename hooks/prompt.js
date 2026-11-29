@@ -31,6 +31,7 @@ const {
   formatEnsembleRules,
   stateDir,
   defaultLevel,
+  formatStandaloneToolingContext,
 } = require('./lib');
 const {
   readLedger,
@@ -406,9 +407,14 @@ function _buildActivationFullContext(input, env, ensembleInfo, level) {
     }
   } catch { /* fallback to rules */ }
   try {
-    return typeof formatEnsembleRules === 'function'
+    const base = typeof formatEnsembleRules === 'function'
       ? formatEnsembleRules(rules(level), ensembleInfo)
       : rules(level);
+    const cwd = (input && input.cwd) || process.cwd();
+    const toolingLine = typeof formatStandaloneToolingContext === 'function'
+      ? formatStandaloneToolingContext(cwd, env || process.env)
+      : '';
+    return toolingLine ? `${base}\n\n${toolingLine}` : base;
   } catch {
     return '';
   }
@@ -544,11 +550,13 @@ async function main() {
   const next = cmd === 'on' ? (current === 'off' ? 'full' : current) : cmd;
   writeLevel(id, next);
   const ensembleInfo = detectCrewEnsemble('storyteller', cwd, process.env);
+  const toolingLine = formatStandaloneToolingContext(cwd, process.env);
+  const activeRules = formatEnsembleRules(rules(next, persona), ensembleInfo) + (toolingLine ? `\n\n${toolingLine}` : '');
   emitContext(
     'UserPromptSubmit',
     next === 'off'
       ? 'STORYTELLER MODE OFF for this session. Confirm in one short line.'
-      : `STORYTELLER level is now ${next}. Confirm in one short line.\n\n${formatEnsembleRules(rules(next, persona), ensembleInfo)}`
+      : `STORYTELLER level is now ${next}. Confirm in one short line.\n\n${activeRules}`
   );
 }
 

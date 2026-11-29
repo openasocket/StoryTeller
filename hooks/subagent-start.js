@@ -16,6 +16,7 @@ const {
   formatEnsembleRules,
   stateDir,
   defaultLevel,
+  formatStandaloneToolingContext,
 } = require('./lib');
 const { readLedger, formatLedgerContext } = require('./ledger');
 const { selectMemoryForTurn } = require('./memory');
@@ -51,6 +52,11 @@ const { selectMemoryForTurn } = require('./memory');
   const ensembleInfo = detectCrewEnsemble('storyteller', cwd, process.env);
 
   let text = formatEnsembleRules(rules(level, persona), ensembleInfo);
+
+  try {
+    const toolingLine = formatStandaloneToolingContext(cwd, process.env);
+    if (toolingLine) text += '\n\n' + toolingLine;
+  } catch { /* best-effort */ }
 
   try {
     const digest = formatLedgerContext(cwd, process.env, {

@@ -9,6 +9,13 @@ const os = require('os');
 const path = require('path');
 const { createHash } = require('crypto');
 const { detectCrewEnsemble, formatEnsembleRules } = require('./ensemble');
+const {
+  normalizeToolingMode,
+  resolveToolingIntegrationOptions,
+  probeToolingEnvironment,
+  resolveRuntimeToolingState,
+  formatStandaloneToolingContext,
+} = require('./tooling');
 
 const LEVELS = ['lite', 'full', 'paranoid'];
 const DEFAULT_LEVEL = 'full';
@@ -348,4 +355,9 @@ module.exports = {
   rules,
   detectCrewEnsemble,
   formatEnsembleRules,
+  normalizeToolingMode,
+  resolveToolingIntegrationOptions,
+  probeToolingEnvironment,
+  resolveRuntimeToolingState,
+  formatStandaloneToolingContext,
 };

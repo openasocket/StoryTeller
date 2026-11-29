@@ -7,4 +7,5 @@ node_modules/
 .worktrees/
 worktrees/
 .sloptimize/
+/rustygraphify-out/
 coverage/
