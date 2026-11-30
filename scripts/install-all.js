@@ -32,6 +32,12 @@ const {
   normalizeToolingMode,
   resolveToolingIntegrationOptions,
 } = require('../hooks/tooling');
+const {
+  normalizeAntigravityMode,
+  resolveAntigravityMode,
+  applyAntigravityPluginMode,
+  syncAntigravityGlobalRule,
+} = require('./antigravity-mode');
 
 const ROOT = path.resolve(__dirname, '..');
 const PLUGIN_ID = 'storyteller';
@@ -917,21 +923,40 @@ function syncGrok(binPath, home, version, commitSha, opts) {
 }
 
 function syncAntigravity(binPath, home, version, opts) {
+  const antigravityMode = (opts && opts.antigravityMode) || 'skills';
   const agyPluginsRoot = path.join(home, '.gemini', 'config', 'plugins');
   const agyPluginDir = path.join(agyPluginsRoot, PLUGIN_ID);
   const hasDir = fs.existsSync(agyPluginsRoot);
   if (!binPath && !hasDir) return { harness: 'Antigravity CLI', detected: false, action: 'skipped (not installed)' };
   if (opts.dryRun) {
-    return { harness: 'Antigravity CLI', detected: true, binary: binPath || agyPluginDir, action: `would update to v${version}` };
+    return {
+      harness: 'Antigravity CLI',
+      detected: true,
+      binary: binPath || agyPluginDir,
+      action: `would update to v${version} (mode=${antigravityMode})`,
+    };
   }
 
   if (binPath) {
     runCliSafe(binPath, ['plugin', 'install', REPO_URL], opts.env);
   }
+  let synced = false;
   if (hasDir || fs.existsSync(agyPluginDir)) {
+    assertNotSymlinkIfExists(agyPluginsRoot);
+    assertNotSymlinkIfExists(agyPluginDir);
     copyTreeFiltered(ROOT, agyPluginDir);
+    synced = true;
   }
-  return { harness: 'Antigravity CLI', detected: true, binary: binPath || agyPluginDir, action: `synced ~/.gemini/config/plugins/${PLUGIN_ID} -> v${version}` };
+  if (synced || fs.existsSync(agyPluginDir)) {
+    applyAntigravityPluginMode(agyPluginDir, antigravityMode);
+    syncAntigravityGlobalRule(home, antigravityMode);
+  }
+  return {
+    harness: 'Antigravity CLI',
+    detected: true,
+    binary: binPath || agyPluginDir,
+    action: `synced ~/.gemini/config/plugins/${PLUGIN_ID} -> v${version} (mode=${antigravityMode})`,
+  };
 }
 
 function syncGeminiCli(binPath, home, version, opts) {
@@ -1129,11 +1154,32 @@ function registerPersonaPresence(options = {}) {
   };
 }
 
+function formatUsage() {
+  return [
+    'Usage: node scripts/install-all.js [options]',
+    '',
+    'Options:',
+    '  --dry-run                          Preview detected harnesses without writing files',
+    '  --json                             Emit machine-readable JSON sync report',
+    '  --no-pull                          Skip git pull --ff-only before syncing',
+    '  --antigravity-mode=<skills|agents> Antigravity mode: skills (1x default) or agents (4x custom)',
+    '  --antigravity-skills               Shortcut for --antigravity-mode=skills (1x quota)',
+    '  --antigravity-agents               Shortcut for --antigravity-mode=agents (4x custom subagents)',
+    '  --sloptimize[=auto|enabled|disabled]',
+    '  --no-sloptimize                    Disable SlopTimize (st) command prefixing',
+    '  --graph-nav[=auto|enabled|disabled]',
+    '  --no-graph-nav                     Disable RustyGraphify graph navigation',
+    '  -h, --help                         Show this help message',
+  ].join('\n');
+}
+
 function parseCliArgs(argv = process.argv.slice(2)) {
   const opts = {
     dryRun: false,
     json: false,
     autoPull: true,
+    help: false,
+    antigravityMode: undefined,
     sloptimizeMode: undefined,
     graphNavigationMode: undefined,
   };
@@ -1146,6 +1192,23 @@ function parseCliArgs(argv = process.argv.slice(2)) {
       opts.json = true;
     } else if (arg === '--no-pull') {
       opts.autoPull = false;
+    } else if (arg === '--help' || arg === '-h') {
+      opts.help = true;
+    } else if (arg === '--antigravity-skills') {
+      opts.antigravityMode = 'skills';
+    } else if (arg === '--antigravity-agents') {
+      opts.antigravityMode = 'agents';
+    } else if (arg === '--antigravity-mode') {
+      const next = argv[i + 1];
+      if (typeof next === 'string' && next.length > 0 && !next.startsWith('-')) {
+        opts.antigravityMode = normalizeAntigravityMode(next, '--antigravity-mode', { requireValue: true });
+        i += 1;
+      } else {
+        throw new Error('Invalid --antigravity-mode: expected skills or agents');
+      }
+    } else if (arg.startsWith('--antigravity-mode=')) {
+      const val = arg.slice('--antigravity-mode='.length);
+      opts.antigravityMode = normalizeAntigravityMode(val, '--antigravity-mode', { requireValue: true });
     } else if (arg === '--sloptimize') {
       const next = argv[i + 1];
       if (typeof next === 'string' && next.length > 0 && !next.startsWith('-')) {
@@ -1255,6 +1318,7 @@ function syncAllHarnesses(options = {}) {
   const dryRun = Boolean(options.dryRun);
   const autoPull = options.autoPull !== false && !dryRun;
   const home = getHomeDir(env);
+  const antigravityMode = resolveAntigravityMode(options, env);
 
   const tooling = persistToolingConfig({
     env,
@@ -1276,20 +1340,22 @@ function syncAllHarnesses(options = {}) {
   const version = readCurrentVersion();
   const commitSha = getLatestCommitSha(env);
 
-  const bins = {
-    claude: findBinaryOnPath('claude', env),
-    codex: findBinaryOnPath('codex', env),
-    copilot: findBinaryOnPath('copilot', env),
-    grok: findBinaryOnPath('grok', env),
-    agy: findBinaryOnPath('agy', env),
-    gemini: findBinaryOnPath('gemini', env),
-    pi: findBinaryOnPath('pi', env),
-    omp: findBinaryOnPath('omp', env),
-    opencode: findBinaryOnPath('opencode', env),
-    kilo: findBinaryOnPath('kilo', env),
-  };
+  const bins = options.bins && typeof options.bins === 'object'
+    ? options.bins
+    : {
+        claude: findBinaryOnPath('claude', env),
+        codex: findBinaryOnPath('codex', env),
+        copilot: findBinaryOnPath('copilot', env),
+        grok: findBinaryOnPath('grok', env),
+        agy: findBinaryOnPath('agy', env),
+        gemini: findBinaryOnPath('gemini', env),
+        pi: findBinaryOnPath('pi', env),
+        omp: findBinaryOnPath('omp', env),
+        opencode: findBinaryOnPath('opencode', env),
+        kilo: findBinaryOnPath('kilo', env),
+      };
 
-  const opts = { env, dryRun };
+  const opts = { env, dryRun, antigravityMode };
   const results = [
     syncClaudeCode(bins.claude, home, version, commitSha, opts),
     syncCodex(bins.codex, home, version, opts),
@@ -1315,6 +1381,7 @@ function syncAllHarnesses(options = {}) {
     version,
     platform: `${process.platform} (${os.arch()})`,
     dryRun,
+    antigravityMode,
     results,
     registry,
     tooling,
@@ -1337,6 +1404,13 @@ function formatSyncReport(report) {
   if (report.tooling) {
     lines.push(`  ✓ ${'Tooling Policy'.padEnd(20, ' ')} : ${report.tooling.action}`);
   }
+  if (report.antigravityMode) {
+    const modeDesc =
+      report.antigravityMode === 'skills'
+        ? 'skills (1x quota, agents -> agents.disabled)'
+        : 'agents (4x custom subagents active)';
+    lines.push(`  ✓ ${'Antigravity Mode'.padEnd(20, ' ')} : ${modeDesc}`);
+  }
   lines.push('─'.repeat(86));
   const updatedCount = report.results.filter((r) => r.detected).length;
   lines.push(`  Harnesses updated : ${updatedCount} / ${report.results.length} compatible agent harnesses detected`);
@@ -1352,12 +1426,24 @@ if (require.main === module) {
     process.exit(1);
   }
 
-  const report = syncAllHarnesses({
-    dryRun: cliOpts.dryRun,
-    autoPull: cliOpts.autoPull,
-    sloptimizeMode: cliOpts.sloptimizeMode,
-    graphNavigationMode: cliOpts.graphNavigationMode,
-  });
+  if (cliOpts.help) {
+    process.stdout.write(formatUsage() + '\n');
+    process.exit(0);
+  }
+
+  let report;
+  try {
+    report = syncAllHarnesses({
+      dryRun: cliOpts.dryRun,
+      autoPull: cliOpts.autoPull,
+      antigravityMode: cliOpts.antigravityMode,
+      sloptimizeMode: cliOpts.sloptimizeMode,
+      graphNavigationMode: cliOpts.graphNavigationMode,
+    });
+  } catch (err) {
+    process.stderr.write(`${err && err.message ? err.message : String(err)}\n`);
+    process.exit(1);
+  }
   if (cliOpts.json) {
     process.stdout.write(JSON.stringify(report, null, 2) + '\n');
   } else {
@@ -1374,7 +1460,12 @@ module.exports = {
   SYNC_ITEMS,
   SAFE_PLUGIN_ID_RE,
   MAX_PRESENCE_LINE_BYTES,
+  formatUsage,
   parseCliArgs,
+  normalizeAntigravityMode,
+  resolveAntigravityMode,
+  applyAntigravityPluginMode,
+  syncAntigravityGlobalRule,
   normalizeToolingMode,
   resolveToolingIntegrationOptions,
   persistToolingConfig,
