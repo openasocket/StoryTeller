@@ -1,12 +1,6 @@
 ---
 name: storyteller-copy
-description: >
-  Branch 2 of StoryTeller (Narrative Nate / Nora): Proof-Backed Narrative &
-  Copywriting. Maps every headline, bullet, comparison, and benchmark 1:1 to
-  verified shipped code or docs in .storyteller.json claimsRegistry, strips
-  AI-slop superlatives, and enforces regulated INV-DC-10 Copy Lock. Use for
-  /storyteller-copy, "write landing copy", "audit marketing claims",
-  "proof-backed copy", or "rewrite README".
+description: "Proof-backed copywriting & claim audit: maps headlines and metrics 1:1 to shipped code, cuts AI-slop, enforces INV-DC-10."
 argument-hint: "[surface: readme|landing|deck|release-notes|changelog|pr|ad] [draft or target]"
 disable-model-invocation: true
 ---

@@ -1,13 +1,6 @@
 ---
 name: storyteller-memory
-description: >
-  Human Memory Inspector (inspect | pin | edit | forget | reset) for
-  StoryTeller's unified $CREW_CONFIG_DIR (~/.config/crew) 3-Tier Memory &
-  Self-Improvement Framework. Manages bounded Tier 1 agent buckets, Tier 2 team
-  canon under the Compliance Compartment Wall, Tier 3 passive GRPO signals,
-  anti-rut preference decay, and Memory Write Authority anti-poisoning gates.
-  Use for /storyteller-memory, "/storyteller memory", "inspect memory",
-  "pin memory", "edit memory", "forget memory", or "reset memory".
+description: "Inspect, pin, edit, forget, or reset StoryTeller 3-tier memory in $CREW_CONFIG_DIR with enclave isolation and anti-poisoning gates."
 argument-hint: "[inspect|pin <id>|edit <id> <text>|forget <id>|reset]"
 disable-model-invocation: true
 ---

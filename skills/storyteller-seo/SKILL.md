@@ -1,11 +1,6 @@
 ---
 name: storyteller-seo
-description: >
-  Branch 3 of StoryTeller (Narrative Nate / Nora): SEO / AEO & Compounding
-  Organic Discovery. Builds intent-clustered topic maps, answer-engine entity
-  structures, and docs/README discovery surfaces while enforcing
-  organic-before-paid discipline. Use for /storyteller-seo, "seo strategy",
-  "aeo", "organic discovery", "topic clusters", or "search positioning".
+description: "SEO/AEO & organic discovery: builds intent-clustered topic maps and answer-engine surfaces while enforcing organic-before-paid."
 argument-hint: "[topic, cluster, or discovery surface]"
 disable-model-invocation: true
 ---

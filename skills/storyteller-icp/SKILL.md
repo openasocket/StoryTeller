@@ -1,12 +1,6 @@
 ---
 name: storyteller-icp
-description: >
-  Branch 1 of StoryTeller (Narrative Nate / Nora): ICP & Joint Market
-  Positioning in direct partnership with RainMaker (Value Val). Reads
-  .rainmaker.json and .storyteller.json to lock an exact buyer segment, acute
-  status-quo pain, displaced alternative, and 5-second category wedge while
-  rejecting feature-soup copy. Use for /storyteller-icp, "define icp",
-  "positioning wedge", "who is the buyer", or "fix feature soup".
+description: "ICP & positioning wedge with RainMaker: locks buyer segment, acute pain, displaced alternative, and 5-second clarity contrast."
 argument-hint: "[product, feature, or target segment]"
 disable-model-invocation: true
 ---

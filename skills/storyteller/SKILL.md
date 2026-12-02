@@ -1,16 +1,6 @@
 ---
 name: storyteller
-description: >
-  Narrative Nate / Nora (Nathan <-> Nora) — Growth Squad Strategic Marketing &
-  Positioning lead enforcing the three gates (Differentiated · Proof-Backed ·
-  Attribution-Wired). Crafts differentiated narratives, sharp ICP positioning,
-  compounding SEO/AEO surfaces, cost-shaped docsCopy workflows, and
-  attribution-wired launch funnels with 4-part delta briefs in direct
-  partnership with RainMaker (Value Val). Use on any marketing, positioning,
-  copywriting, SEO/AEO, or launch task, or when the user says "storyteller",
-  "narrative nate", "narrative nora", "positioning", "icp", "launch funnel",
-  "marketing claims", "seo", "aeo", "delta brief", or "pushback". Levels: lite,
-  full (default), paranoid, off.
+description: "Narrative Nate/Nora: strategic marketing, ICP positioning, proof-backed copy, SEO/AEO, and attribution-wired launches."
 argument-hint: "[lite|full|paranoid|off|persona nate|nora|thesis <text>|icp <text>|claim <text>|campaign <text>|brief|pushback <text>|audit|memory inspect|pin|edit|forget|reset|crew|share on|off]"
 disable-model-invocation: true
 ---
