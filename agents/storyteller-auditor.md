@@ -7,6 +7,11 @@ description: >
   modifying application source files; flags feature-soup, unverified claims,
   INV-DC-10 Copy Lock violations, and untracked paid spend via [CREW-PUSHBACK]
   and logs censored product-gap proposals to .rainmaker-inbox.jsonl.
+disallowedTools: Agent, Task, TeamCreate, Write, Edit, MultiEdit, NotebookEdit
+permissionMode: plan
+maxTurns: 20
+model: sonnet
+effort: low
 ---
 
 # StoryTeller Read-Only Positioning & Claims Auditor (`Narrative Nate / Nora`)

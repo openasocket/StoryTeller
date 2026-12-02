@@ -32,7 +32,6 @@ test('repository layout includes all required core, 8-harness, skill, subagent, 
     'favicon.ico',
     // All 8 harness manifests & native extensions
     'plugin.json',
-    'skills/plugin.json',
     'gemini-extension.json',
     '.claude-plugin/plugin.json',
     '.claude-plugin/marketplace.json',
@@ -84,7 +83,6 @@ test('repository layout includes all required core, 8-harness, skill, subagent, 
     'crew-persona.json',
     '.storyteller.json',
     'plugin.json',
-    'skills/plugin.json',
     'gemini-extension.json',
     '.claude-plugin/plugin.json',
     '.claude-plugin/marketplace.json',
@@ -178,7 +176,13 @@ test('hooks/hooks.json is absent and hooks key is strictly split across harness 
     'hooks/hooks.json must NOT exist (use hooks/claude-hooks.json instead)'
   );
 
-  for (const rel of ['plugin.json', 'skills/plugin.json', '.github/plugin/plugin.json']) {
+  assert.equal(
+    fs.existsSync(path.join(ROOT, 'skills/plugin.json')),
+    false,
+    'stray skills/plugin.json must NOT exist (use root plugin.json instead)'
+  );
+
+  for (const rel of ['plugin.json', '.codex-plugin/plugin.json', '.github/plugin/plugin.json']) {
     const parsed = JSON.parse(readText(rel));
     assert.equal(
       Object.prototype.hasOwnProperty.call(parsed, 'hooks'),
@@ -190,8 +194,14 @@ test('hooks/hooks.json is absent and hooks key is strictly split across harness 
   const claudePlugin = JSON.parse(readText('.claude-plugin/plugin.json'));
   assert.deepEqual(claudePlugin.hooks, ['./hooks/claude-hooks.json']);
 
-  const codexPlugin = JSON.parse(readText('.codex-plugin/plugin.json'));
-  assert.equal(codexPlugin.hooks, './hooks/claude-hooks.json');
+  const rootPlugin = JSON.parse(readText('plugin.json'));
+  const pkg = JSON.parse(readText('package.json'));
+  assert.equal(rootPlugin.version, pkg.version);
+  assert.equal(rootPlugin.skills, './skills');
+  assert.equal(rootPlugin.agents, './agents');
+
+  const grokMarketplace = JSON.parse(readText('.grok-plugin/marketplace.json'));
+  assert.equal(grokMarketplace.plugins[0].source, './');
 });
 
 test('AGENTS.md enforces <= 110 lines, byte-identity with SKILL.md body, locked gates, envelopes, footer, and zero host leaks', () => {

@@ -1,13 +1,6 @@
 ---
 name: storyteller-launch
-description: >
-  Branch 4 of StoryTeller (Narrative Nate / Nora): Attribution-Wired Launch
-  Funnels & Crew Wire Specs. Blocks build-it-and-they-will-come launches and
-  untracked paid spend, wires UTM + primary conversion events with MeasureUp,
-  and emits canonical [STORYTELLER-CAMPAIGN], [CREW-PUSHBACK], and [CREW-SYNC]
-  handoffs to CloutChaser, MeasureUp, RedLine, DealMaker, and Hipster. Use for
-  /storyteller-launch, "launch plan", "launch funnel", "campaign brief",
-  "paid spend", or "gtm handoff".
+description: "Attribution-wired launch funnels & Crew handoffs: blocks untracked paid spend, wires UTMs/events with MeasureUp, emits delta briefs."
 argument-hint: "[campaign id, release, or launch channel plan]"
 disable-model-invocation: true
 ---
