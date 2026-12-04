@@ -3,21 +3,122 @@
 // Canonical Crew installer module; standalone personas vendor this file unchanged.
 // Let Codex parse/edit TOML: regex replacements can corrupt quoted keys and strings.
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
-const MAX_BYTES = 1024 * 1024;
+const {
+  DEFAULT_MAX_CONFIG_BYTES,
+  assertNoAncestorSymlinks,
+  readRegularFileBounded,
+  parseJsonPlainObject,
+  getHomeDir,
+} = require('../lib/fs-safe');
+
+const MAX_BYTES = Math.min(1024 * 1024, DEFAULT_MAX_CONFIG_BYTES);
+const MAX_SHIM_BYTES = 16 * 1024;
 const TIMEOUT_MS = 10000;
 
-function assertRegularConfig(file) {
-  for (let current = file; ; current = path.dirname(current)) {
-    const stat = fs.lstatSync(current);
-    if (stat.isSymbolicLink()) throw new Error('Codex config migration refuses symlinked paths.');
-    if (current === file && (!stat.isFile() || stat.size > MAX_BYTES)) {
-      throw new Error('Codex config must be a regular file smaller than 1 MiB.');
-    }
-    if (path.dirname(current) === current) break;
+const CONTROL_CHAR_RE = /[\r\n\0]/;
+const TRAILING_DOT_SPACE_RE = /[.\s]+$/;
+const UNSAFE_SCRIPT_EXT_RE = /\.(ps1|vbs|js|wsf)$/i;
+const CMD_BATCH_EXT_RE = /\.(cmd|bat)$/i;
+
+const HAZARDOUS_CHILD_ENV_VARS = [
+  'NODE_OPTIONS',
+  'NODE_PATH',
+  'NODE_EXTRA_CA_CERTS',
+  'ELECTRON_RUN_AS_NODE',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'LD_AUDIT',
+  'DYLD_INSERT_LIBRARIES',
+  'DYLD_LIBRARY_PATH',
+  'DYLD_FRAMEWORK_PATH',
+  'BASH_ENV',
+  'ENV',
+  'CDPATH',
+  'ZDOTDIR',
+];
+
+function scrubChildEnv(env = process.env) {
+  const clean = { ...(env || {}) };
+  for (const key of HAZARDOUS_CHILD_ENV_VARS) {
+    delete clean[key];
   }
+  return clean;
+}
+
+function readCodexConfigFile(file) {
+  assertNoAncestorSymlinks(file, 'Codex config.toml');
+  return readRegularFileBounded(file, MAX_BYTES, 'Codex config.toml');
+}
+
+function resolveCodexBinary(binary) {
+  if (typeof binary !== 'string' || !binary.trim()) {
+    throw new Error('Invalid Codex binary path.');
+  }
+  if (CONTROL_CHAR_RE.test(binary)) {
+    throw new Error('Codex binary path contains forbidden control characters.');
+  }
+  if (TRAILING_DOT_SPACE_RE.test(binary)) {
+    throw new Error('Codex binary path must not end with trailing dots or whitespace.');
+  }
+  if (UNSAFE_SCRIPT_EXT_RE.test(binary)) {
+    throw new Error('Refusing unsafe Codex script extension.');
+  }
+
+  // npm's Windows shim cannot be executed with shell:false. Resolve the verified
+  // Node entry point contained inside the shim's package root, never interpret a
+  // batch file or interpolate a shell command.
+  if (CMD_BATCH_EXT_RE.test(binary)) {
+    assertNoAncestorSymlinks(binary, 'Codex .cmd shim');
+    const shimContent = readRegularFileBounded(binary, MAX_SHIM_BYTES, 'Codex .cmd shim');
+    const shimDir = path.dirname(binary);
+    const jsMatch = shimContent.match(/"(?:%dp0%|%~dp0)[\\/]([^"\r\n]+\.(?:c?js|mjs))"/i);
+    let candidate;
+    if (jsMatch) {
+      const relScript = jsMatch[1].replace(/\\/g, '/');
+      if (
+        relScript.startsWith('/') ||
+        relScript.includes('\0') ||
+        relScript.split('/').includes('..')
+      ) {
+        throw new Error('Codex shim entry point escapes package root.');
+      }
+      candidate = path.resolve(shimDir, relScript);
+    } else {
+      candidate = path.join(shimDir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+    }
+
+    if (!fs.existsSync(candidate)) {
+      throw new Error('Codex npm entry point unavailable.');
+    }
+    const baseDir = fs.realpathSync(shimDir);
+    const resolvedEntry = fs.realpathSync(candidate);
+    const rel = path.relative(baseDir, resolvedEntry);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new Error('Codex shim entry point escapes package root.');
+    }
+    if (!/\.(?:c?js|mjs)$/i.test(resolvedEntry)) {
+      throw new Error('Codex shim entry point must be a .js, .cjs, or .mjs file.');
+    }
+    const entryStat = fs.statSync(resolvedEntry);
+    if (!entryStat.isFile()) {
+      throw new Error('Codex shim entry point must be a regular file.');
+    }
+    return {
+      command: process.execPath,
+      args: [resolvedEntry, 'app-server'],
+    };
+  }
+
+  return {
+    command: binary,
+    args: ['app-server'],
+  };
+}
+
+function parseMigrationResult(rawStdout) {
+  return parseJsonPlainObject(rawStdout, 'Codex app-server migration response');
 }
 
 function migrationEdits(config) {
@@ -46,37 +147,47 @@ function migrationEdits(config) {
 
 function migrateCodexConfig({ home, env = process.env, binary, dryRun = false } = {}) {
   if (dryRun) return { changed: false };
-  const codexHome = path.resolve(env.CODEX_HOME || path.join(home || env.HOME || os.homedir(), '.codex'));
+  const safeEnv = env || process.env;
+  const resolvedHome = home || getHomeDir(safeEnv);
+  const codexHome = path.resolve(safeEnv.CODEX_HOME || path.join(resolvedHome, '.codex'));
   const file = path.join(codexHome, 'config.toml');
-  try { assertRegularConfig(file); } catch (error) {
-    if (error.code === 'ENOENT') return { changed: false };
+  let rawConfig;
+  try {
+    rawConfig = readCodexConfigFile(file);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return { changed: false };
     throw error;
   }
   // This is only a cheap skip, never a TOML parser. Escaped quoted keys go to Codex too.
-  if (!/multi_agent(?![\w])|\\[uU]/.test(fs.readFileSync(file, 'utf8'))) return { changed: false };
+  if (!/multi_agent(?![\w])|\\[uU]/.test(rawConfig)) return { changed: false };
   if (!binary) throw new Error('Install Codex to migrate its legacy subagent config, then retry.');
+  // Validate binary fail-closed before spawning the helper process.
+  resolveCodexBinary(binary);
   const result = spawnSync(process.execPath, [__filename, '--migrate'], {
-    input: JSON.stringify({ binary, codexHome }), env, encoding: 'utf8',
-    timeout: TIMEOUT_MS + 5000, maxBuffer: MAX_BYTES, windowsHide: true,
+    input: JSON.stringify({ binary, codexHome }),
+    env: scrubChildEnv(safeEnv),
+    encoding: 'utf8',
+    timeout: TIMEOUT_MS + 5000,
+    maxBuffer: MAX_BYTES,
+    shell: false,
+    windowsHide: true,
   });
   if (result.error || result.status !== 0) {
     throw new Error('Codex config migration failed; check the config and update Codex, then retry.');
   }
-  return JSON.parse(result.stdout);
+  return parseMigrationResult(result.stdout);
 }
 
 async function migrateWithAppServer({ binary, codexHome }) {
   const file = path.join(codexHome, 'config.toml');
-  assertRegularConfig(file);
-  const original = fs.readFileSync(file);
-  // npm's Windows shim cannot be executed with shell:false. Use the known Codex
-  // Node entry point, never interpret a batch file or interpolate a shell command.
-  const shim = /\.(cmd|bat)$/i.test(binary);
-  const entry = path.join(path.dirname(binary), 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-  if (shim && !fs.existsSync(entry)) throw new Error('Codex npm entry point unavailable.');
-  const child = spawn(shim ? process.execPath : binary, shim ? [entry, 'app-server'] : ['app-server'], {
-    cwd: codexHome, env: { ...process.env, CODEX_HOME: codexHome },
-    stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
+  const original = readCodexConfigFile(file);
+  const spawnSpec = resolveCodexBinary(binary);
+  const child = spawn(spawnSpec.command, spawnSpec.args, {
+    cwd: codexHome,
+    env: { ...scrubChildEnv(process.env), CODEX_HOME: codexHome },
+    stdio: ['pipe', 'pipe', 'ignore'],
+    shell: false,
+    windowsHide: true,
   });
   let sequence = 0;
   let buffer = '';
@@ -108,7 +219,7 @@ async function migrateWithAppServer({ binary, codexHome }) {
     while ((end = buffer.indexOf('\n')) !== -1) {
       const line = buffer.slice(0, end); buffer = buffer.slice(end + 1);
       try {
-        const message = JSON.parse(line);
+        const message = parseJsonPlainObject(line, 'Codex app-server JSON-RPC message');
         const request = pending.get(message.id);
         if (!request) continue;
         pending.delete(message.id);
@@ -130,8 +241,8 @@ async function migrateWithAppServer({ binary, codexHome }) {
     if (!user || typeof user.version !== 'string') throw new Error('Codex user config layer unavailable.');
     const edits = migrationEdits(user.config);
     if (!edits.length) return { changed: false };
-    assertRegularConfig(file);
-    if (!original.equals(fs.readFileSync(file))) throw new Error('Codex config changed; retry migration.');
+    const current = readCodexConfigFile(file);
+    if (original !== current) throw new Error('Codex config changed; retry migration.');
     await request('config/batchWrite', { filePath: file, expectedVersion: user.version, edits });
     return { changed: true };
   } finally {
@@ -144,11 +255,25 @@ async function migrateWithAppServer({ binary, codexHome }) {
 if (require.main === module) {
   let input = '';
   process.stdin.setEncoding('utf8');
-  process.stdin.on('data', (chunk) => { input += chunk; if (input.length > MAX_BYTES) process.exit(1); });
+  process.stdin.on('data', (chunk) => {
+    input += chunk;
+    if (Buffer.byteLength(input, 'utf8') > MAX_BYTES) process.exit(1);
+  });
   process.stdin.on('end', async () => {
-    try { process.stdout.write(JSON.stringify(await migrateWithAppServer(JSON.parse(input)))); }
-    catch { process.exitCode = 1; }
+    try {
+      const payload = parseJsonPlainObject(input, 'Codex migration stdin payload');
+      process.stdout.write(JSON.stringify(await migrateWithAppServer(payload)));
+    } catch {
+      process.exitCode = 1;
+    }
   });
 }
 
-module.exports = { migrateCodexConfig, migrationEdits };
+module.exports = {
+  migrateCodexConfig,
+  migrateWithAppServer,
+  migrationEdits,
+  resolveCodexBinary,
+  scrubChildEnv,
+  parseMigrationResult,
+};

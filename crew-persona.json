@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "storyteller",
   "handle": "StoryTeller",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "kind": "universal",
   "squad": "growth",
   "pipelinePriority": 80,
@@ -35,5 +35,11 @@
   ],
   "memoryNamespace": "memory/agents/storyteller",
   "enclaveAware": true,
-  "installerScript": "scripts/install-all.js"
+  "installerScript": "scripts/install-all.js",
+  "installerTargets": {
+    "schemaVersion": 1,
+    "flag": "--harness",
+    "format": "csv",
+    "harnesses": ["claude", "codex", "copilot", "grok", "antigravity", "gemini", "pi", "opencode", "cursor"]
+  }
 }

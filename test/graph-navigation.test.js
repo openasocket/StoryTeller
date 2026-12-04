@@ -294,12 +294,20 @@ test('.gitignore protects /rustygraphify-out/ (and .sloptimize/)', () => {
 });
 
 test('install-all.js parses --sloptimize and --graph-nav CLI flags and rejects invalid values fail-closed', (t) => {
-  // 1. Default omitted flags -> undefined (so env/config/auto fallback applies)
+  // 1. Default omitted flags -> undefined (so env/config/auto fallback applies); autoPull & mirrorSkills default off
   const defaults = installer.parseCliArgs([]);
   assert.equal(defaults.sloptimizeMode, undefined);
   assert.equal(defaults.graphNavigationMode, undefined);
   assert.equal(defaults.dryRun, false);
-  assert.equal(defaults.autoPull, true);
+  assert.equal(defaults.autoPull, false);
+  assert.equal(defaults.mirrorSkills, false);
+
+  // 1b. Explicit --pull / --no-pull / --mirror-skills opt-in & compat flags
+  assert.equal(installer.parseCliArgs(['--pull']).autoPull, true);
+  assert.equal(installer.parseCliArgs(['--no-pull']).autoPull, false);
+  assert.equal(installer.parseCliArgs(['--pull', '--no-pull']).autoPull, false);
+  assert.equal(installer.parseCliArgs(['--no-pull', '--pull']).autoPull, true);
+  assert.equal(installer.parseCliArgs(['--mirror-skills']).mirrorSkills, true);
 
   // 2. Bare flags -> enabled
   const bare = installer.parseCliArgs(['--sloptimize', '--graph-nav', '--dry-run', '--no-pull']);

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -454,7 +455,7 @@ test('install-all.js mergeGrokEnabledPluginsToml collapses single/multi-line/com
     '  "neckbeard", # sibling peer',
     '  # "commented-out-plugin",',
     '  "../evil-traversal",',
-    '  "Bad_Upper_Case",',
+    '  "@acme/custom_plugin",',
     '  "rainmaker"',
     ']',
     'auto_update = true',
@@ -474,8 +475,8 @@ test('install-all.js mergeGrokEnabledPluginsToml collapses single/multi-line/com
   assert.equal(enabledLines.length, 1, 'must collapse duplicate & multi-line enabled arrays into one line');
   assert.equal(
     enabledLines[0],
-    'enabled = ["headhoncho", "rainmaker", "neckbeard", "storyteller"]',
-    'must preserve sibling Crew plugins in order, add storyteller, and drop commented/invalid IDs'
+    'enabled = ["headhoncho", "rainmaker", "neckbeard", "@acme/custom_plugin", "storyteller"]',
+    'must preserve sibling Crew plugins and valid third-party quoted IDs in order, add storyteller, and drop commented/traversal IDs'
   );
   assert.equal(
     enabledLines[0].includes('should-not-match-commented-section'),
@@ -673,6 +674,12 @@ test('crew-persona.json matches §4.5 schema and install-all.js registers storyt
   assert.equal(manifest.memoryNamespace, 'memory/agents/storyteller');
   assert.equal(manifest.enclaveAware, true);
   assert.equal(manifest.installerScript, 'scripts/install-all.js');
+  assert.deepEqual(manifest.installerTargets, {
+    schemaVersion: 1,
+    flag: '--harness',
+    format: 'csv',
+    harnesses: ['claude', 'codex', 'copilot', 'grok', 'antigravity', 'gemini', 'pi', 'opencode', 'cursor'],
+  });
   assert.deepEqual([...manifest.skills].sort(), skillDirs);
   assert.ok(installer.SYNC_ITEMS.includes('crew-persona.json'));
 
@@ -702,7 +709,17 @@ test('crew-persona.json matches §4.5 schema and install-all.js registers storyt
   const writtenPath = path.join(personasDir, 'storyteller.json');
   assert.equal(fs.existsSync(writtenPath), true);
   assert.equal(fs.lstatSync(writtenPath).isSymbolicLink(), false);
-  assert.deepEqual(JSON.parse(fs.readFileSync(writtenPath, 'utf8')), manifest);
+  const writtenManifest = JSON.parse(fs.readFileSync(writtenPath, 'utf8'));
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(writtenManifest, 'installerTargets'),
+    false,
+    'drop-in registry descriptor must strip installerTargets for Rust #[serde(deny_unknown_fields)]'
+  );
+  const expectedDropIn = { ...manifest };
+  delete expectedDropIn.installerTargets;
+  assert.deepEqual(writtenManifest, expectedDropIn);
+  // Repo crew-persona.json keeps installerTargets intact
+  assert.ok(JSON.parse(readText('crew-persona.json')).installerTargets);
   // Sibling descriptor left completely untouched
   assert.equal(fs.readFileSync(siblingPath, 'utf8'), siblingContent);
 
@@ -729,4 +746,790 @@ test('crew-persona.json matches §4.5 schema and install-all.js registers storyt
     () => installer.registerPersonaPresence({ env, dryRun: true, root: badRoot }),
     /Invalid crew-persona\.json/
   );
+});
+
+test('install-all.js --harness/--harnesses selective targeting validates strictly, isolates mutations, strips drop-in installerTargets, and formats all 9 labels cleanly', (t) => {
+  // 1. CLI parser accepts repeatable & CSV --harness / --harnesses forms across full allowlist
+  assert.deepEqual(installer.parseCliArgs(['--harness', 'claude']).harnesses, ['claude']);
+  assert.deepEqual(installer.parseCliArgs(['--harness=claude,codex']).harnesses, ['claude', 'codex']);
+  assert.deepEqual(installer.parseCliArgs(['--harnesses', 'copilot,grok']).harnesses, ['copilot', 'grok']);
+  assert.deepEqual(installer.parseCliArgs(['--harnesses=antigravity,gemini']).harnesses, ['antigravity', 'gemini']);
+  assert.deepEqual(
+    installer.parseCliArgs(['--harness', 'pi,opencode', '--harnesses=opencode,cursor', '--harness=claude']).harnesses,
+    ['pi', 'opencode', 'cursor', 'claude']
+  );
+  assert.equal(installer.parseCliArgs([]).harnesses, undefined);
+
+  // 2. Parser rejects empty, missing, malformed, and unknown harness IDs fail-closed
+  const badArgvs = [
+    ['--harness'],
+    ['--harnesses'],
+    ['--harness', '--dry-run'],
+    ['--harnesses', '--json'],
+    ['--harness='],
+    ['--harnesses='],
+    ['--harness=   '],
+    ['--harness', 'bogus'],
+    ['--harness=bogus'],
+    ['--harnesses', 'claude,bogus'],
+    ['--harness=claude,'],
+    ['--harness=,claude'],
+    ['--harness=claude,,codex'],
+  ];
+  for (const argv of badArgvs) {
+    assert.throws(
+      () => installer.parseCliArgs(argv),
+      /Invalid --harness/,
+      `Expected fail-closed error for ${JSON.stringify(argv)}`
+    );
+  }
+
+  // 3. --help documents --harness <id[,id...]>
+  const helpHome = makeTempDir('storyteller-help-');
+  t.after(() => fs.rmSync(helpHome, { recursive: true, force: true }));
+  const helpRes = spawnSync(process.execPath, [path.join(ROOT, 'scripts/install-all.js'), '--help'], {
+    cwd: ROOT,
+    env: { HOME: helpHome, USERPROFILE: helpHome, PATH: '' },
+    encoding: 'utf8',
+  });
+  assert.equal(helpRes.status, 0);
+  assert.ok(helpRes.stdout.includes('--harness <id[,id...]>'), '--help must document --harness <id[,id...]>');
+
+  // 4. Spawned CLI exits 1 on --harness bogus and empty --harness= without touching disk
+  const badHome = makeTempDir('storyteller-bad-harness-');
+  t.after(() => fs.rmSync(badHome, { recursive: true, force: true }));
+  const badCrewDir = path.join(badHome, 'crew-config');
+  const badEnv = { HOME: badHome, USERPROFILE: badHome, CREW_CONFIG_DIR: badCrewDir, PATH: '' };
+  for (const badArgs of [['--harness', 'bogus', '--no-pull'], ['--harness=', '--no-pull']]) {
+    const res = spawnSync(process.execPath, [path.join(ROOT, 'scripts/install-all.js'), ...badArgs], {
+      cwd: ROOT,
+      env: badEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(res.status, 1, `Expected exit 1 for ${JSON.stringify(badArgs)}`);
+    assert.match(res.stderr, /Invalid --harness/);
+    assert.equal(fs.existsSync(badCrewDir), false, 'failed CLI must not create CREW_CONFIG_DIR');
+  }
+
+  // 5. --harness claude in isolated HOME with ALL 9 harness directories pre-seeded mutates ONLY claude
+  const home = makeTempDir('storyteller-select-claude-');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const crewDir = path.join(home, 'crew-config');
+  const xdgDir = path.join(home, '.config');
+
+  // Seed all 9 harness roots + sentinel files & stale caches in unselected harnesses
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+
+  const codexRoot = path.join(home, '.codex');
+  const codexStaleCache = path.join(codexRoot, 'plugins', 'cache', 'storyteller', 'storyteller', '0.0.1');
+  const codexTempSibling = path.join(codexRoot, 'plugins', 'cache', 'storyteller', 'plugin-install-old');
+  fs.mkdirSync(codexStaleCache, { recursive: true });
+  fs.mkdirSync(codexTempSibling, { recursive: true });
+  const codexConfigPath = path.join(codexRoot, 'config.toml');
+  const codexConfigOrig = '# sentinel codex config\n';
+  fs.writeFileSync(codexConfigPath, codexConfigOrig, 'utf8');
+
+  const grokRoot = path.join(home, '.grok');
+  const grokStaleDir = path.join(grokRoot, 'installed-plugins', 'storyteller-stale');
+  fs.mkdirSync(grokStaleDir, { recursive: true });
+  const grokConfigPath = path.join(grokRoot, 'config.toml');
+  const grokConfigOrig = '# sentinel grok config\n';
+  fs.writeFileSync(grokConfigPath, grokConfigOrig, 'utf8');
+
+  const agyPluginsRoot = path.join(home, '.gemini', 'config', 'plugins');
+  const geminiExtRoot = path.join(home, '.gemini', 'extensions');
+  fs.mkdirSync(agyPluginsRoot, { recursive: true });
+  fs.mkdirSync(geminiExtRoot, { recursive: true });
+  const geminiMdPath = path.join(home, '.gemini', 'GEMINI.md');
+  const geminiMdOrig = '# sentinel gemini rules\n';
+  fs.writeFileSync(geminiMdPath, geminiMdOrig, 'utf8');
+
+  const copilotPluginsRoot = path.join(home, '.copilot', 'plugins');
+  fs.mkdirSync(copilotPluginsRoot, { recursive: true });
+
+  const piExtDir = path.join(home, '.pi', 'agent', 'extensions');
+  fs.mkdirSync(piExtDir, { recursive: true });
+
+  const ocRoot = path.join(xdgDir, 'opencode');
+  fs.mkdirSync(ocRoot, { recursive: true });
+
+  const cursorRoot = path.join(home, '.cursor');
+  fs.mkdirSync(cursorRoot, { recursive: true });
+  const cursorHooksPath = path.join(cursorRoot, 'hooks.json');
+  const cursorHooksOrig = JSON.stringify({ version: 1, hooks: {} }, null, 2) + '\n';
+  fs.writeFileSync(cursorHooksPath, cursorHooksOrig, 'utf8');
+
+  const env = {
+    HOME: home,
+    USERPROFILE: home,
+    PATH: '',
+    CREW_CONFIG_DIR: crewDir,
+    CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
+    CODEX_HOME: codexRoot,
+    XDG_CONFIG_HOME: xdgDir,
+    CURSOR_CONFIG_DIR: cursorRoot,
+  };
+
+  const claudeOnlyRun = spawnSync(
+    process.execPath,
+    [path.join(ROOT, 'scripts/install-all.js'), '--harness', 'claude', '--no-pull'],
+    { cwd: ROOT, env, encoding: 'utf8' }
+  );
+  assert.equal(claudeOnlyRun.status, 0, `stderr: ${claudeOnlyRun.stderr}`);
+  assert.equal(claudeOnlyRun.stdout.includes('undefined'), false, 'output must never print "undefined"');
+  assert.ok(claudeOnlyRun.stdout.includes('Claude Code'), 'output must show Claude Code label');
+  assert.ok(claudeOnlyRun.stdout.includes('Cursor'), 'output must show Cursor label');
+  assert.ok(claudeOnlyRun.stdout.includes('skipped (not selected)'), 'unselected harnesses must be marked skipped');
+
+  // Claude Code WAS synced
+  const pkg = JSON.parse(readText('package.json'));
+  assert.equal(
+    fs.existsSync(path.join(home, '.claude', 'plugins', 'cache', 'storyteller', 'storyteller', pkg.version, 'package.json')),
+    true,
+    'selected claude harness must be synced'
+  );
+  assert.equal(fs.existsSync(path.join(home, '.claude', 'settings.json')), true);
+
+  // ALL 8 unselected harnesses remain completely untouched (zero writes, zero cache pruning)
+  assert.equal(fs.readFileSync(codexConfigPath, 'utf8'), codexConfigOrig);
+  assert.equal(fs.existsSync(codexStaleCache), true, 'unselected codex stale cache must NOT be pruned');
+  assert.equal(fs.existsSync(codexTempSibling), true, 'unselected codex temp dir must NOT be pruned');
+  assert.equal(
+    fs.existsSync(path.join(codexRoot, 'plugins', 'cache', 'storyteller', 'storyteller', pkg.version)),
+    false,
+    'unselected codex must NOT receive new cache'
+  );
+  assert.equal(fs.readFileSync(grokConfigPath, 'utf8'), grokConfigOrig);
+  assert.equal(fs.existsSync(grokStaleDir), true, 'unselected grok dir must NOT be pruned');
+  assert.equal(fs.existsSync(path.join(grokRoot, 'installed-plugins', 'storyteller-local')), false);
+  assert.equal(fs.existsSync(path.join(agyPluginsRoot, 'storyteller')), false);
+  assert.equal(fs.readFileSync(geminiMdPath, 'utf8'), geminiMdOrig);
+  assert.equal(fs.existsSync(path.join(geminiExtRoot, 'storyteller')), false);
+  assert.equal(fs.existsSync(path.join(copilotPluginsRoot, 'storyteller')), false);
+  assert.equal(fs.existsSync(path.join(piExtDir, 'storyteller')), false);
+  assert.equal(fs.existsSync(path.join(ocRoot, 'plugins', 'storyteller.mjs')), false);
+  assert.equal(fs.existsSync(path.join(cursorRoot, 'plugins', 'storyteller')), false);
+  assert.equal(fs.readFileSync(cursorHooksPath, 'utf8'), cursorHooksOrig);
+
+  // Drop-in registry descriptor stripped installerTargets while repo manifest kept it
+  const dropInPath = path.join(crewDir, 'registry', 'personas', 'storyteller.json');
+  assert.equal(fs.existsSync(dropInPath), true);
+  const dropIn = JSON.parse(fs.readFileSync(dropInPath, 'utf8'));
+  assert.equal(Object.prototype.hasOwnProperty.call(dropIn, 'installerTargets'), false);
+  assert.equal(dropIn.id, 'storyteller');
+
+  // 6. Repeatable + CSV --harness / --harnesses with --json targets ONLY pi, opencode, cursor
+  const multiRun = spawnSync(
+    process.execPath,
+    [path.join(ROOT, 'scripts/install-all.js'), '--harness', 'pi', '--harnesses=opencode,cursor', '--no-pull', '--json'],
+    { cwd: ROOT, env, encoding: 'utf8' }
+  );
+  assert.equal(multiRun.status, 0, `stderr: ${multiRun.stderr}`);
+  const multiReport = JSON.parse(multiRun.stdout);
+  assert.deepEqual(multiReport.selectedHarnesses, ['pi', 'opencode', 'cursor']);
+  const detectedIds = multiReport.results.filter((r) => r.detected).map((r) => r.id);
+  assert.deepEqual(detectedIds, ['pi', 'opencode', 'cursor']);
+  assert.equal(fs.existsSync(path.join(piExtDir, 'storyteller', 'package.json')), true);
+  assert.equal(fs.existsSync(path.join(ocRoot, 'plugins', 'storyteller.mjs')), true);
+  assert.equal(fs.existsSync(path.join(cursorRoot, 'plugins', 'storyteller', 'package.json')), true);
+  // Still untouched: codex, grok, antigravity, gemini, copilot
+  assert.equal(fs.readFileSync(codexConfigPath, 'utf8'), codexConfigOrig);
+  assert.equal(fs.readFileSync(grokConfigPath, 'utf8'), grokConfigOrig);
+  assert.equal(fs.existsSync(path.join(agyPluginsRoot, 'storyteller')), false);
+  assert.equal(fs.existsSync(path.join(geminiExtRoot, 'storyteller')), false);
+  assert.equal(fs.existsSync(path.join(copilotPluginsRoot, 'storyteller')), false);
+});
+
+// ---------------------------------------------------------------------------
+// Systemic Hardening Regression Tests (Bug Classes 1, 2, 4, 5, 6, 7, 8)
+// ---------------------------------------------------------------------------
+
+test('Bug Class 1: nested destination symlinks, OpenCode/cache symlinks, and oversized/symlinked configs fail closed', (t) => {
+  const base = makeTempDir('storyteller-bc1-');
+  const outside = makeTempDir('storyteller-bc1-out-');
+  t.after(() => {
+    fs.rmSync(base, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+
+  // 1. SYNC_ITEMS includes lib so installed plugin bundles include lib/fs-safe.js
+  assert.ok(installer.SYNC_ITEMS.includes('lib'), 'SYNC_ITEMS must include lib');
+
+  // 2. copyTreeFiltered rejects nested symlink inside destination without writing outside
+  const destTree = path.join(base, 'plugin-dest');
+  fs.mkdirSync(path.join(destTree, 'skills'), { recursive: true });
+  const outsideTargetDir = path.join(outside, 'outside-skill-dir');
+  fs.mkdirSync(outsideTargetDir, { recursive: true });
+  fs.symlinkSync(outsideTargetDir, path.join(destTree, 'skills', 'storyteller'));
+  assert.throws(
+    () => installer.copyTreeFiltered(ROOT, destTree),
+    /symlink/i,
+    'copyTreeFiltered must reject nested destination symlinks'
+  );
+  assert.equal(
+    fs.existsSync(path.join(outsideTargetDir, 'SKILL.md')),
+    false,
+    'must never write through nested destination symlink'
+  );
+
+  // 3. syncOpenCode rejects symlinked target file without overwriting outside target
+  const ocHome = path.join(base, 'oc-home');
+  const ocPluginsDir = path.join(ocHome, '.config', 'opencode', 'plugins');
+  fs.mkdirSync(ocPluginsDir, { recursive: true });
+  const outsideMjs = path.join(outside, 'outside.mjs');
+  fs.writeFileSync(outsideMjs, '// ORIGINAL_OUTSIDE\n', 'utf8');
+  fs.symlinkSync(outsideMjs, path.join(ocPluginsDir, 'storyteller.mjs'));
+  const ocReport = installer.syncAllHarnesses({
+    dryRun: false,
+    autoPull: false,
+    harnesses: ['opencode'],
+    bins: {},
+    env: {
+      HOME: ocHome,
+      USERPROFILE: ocHome,
+      XDG_CONFIG_HOME: path.join(ocHome, '.config'),
+      CREW_CONFIG_DIR: path.join(ocHome, 'crew'),
+      PATH: '',
+    },
+  });
+  const ocRes = ocReport.results.find((r) => r.id === 'opencode');
+  assert.equal(ocRes.status, 'error');
+  assert.match(ocRes.error, /symlink/i);
+  assert.equal(fs.readFileSync(outsideMjs, 'utf8'), '// ORIGINAL_OUTSIDE\n');
+
+  // 4. pruneSupersededCaches rejects symlinked cache parent dirs fail-closed
+  const pruneHome = path.join(base, 'prune-sym-home');
+  const claudeCacheGrandparent = path.join(pruneHome, '.claude', 'plugins', 'cache', 'storyteller');
+  fs.mkdirSync(claudeCacheGrandparent, { recursive: true });
+  const outsideCache = path.join(outside, 'decoy-cache');
+  fs.mkdirSync(path.join(outsideCache, '0.0.1'), { recursive: true });
+  fs.mkdirSync(path.join(outsideCache, '0.1.5'), { recursive: true });
+  fs.symlinkSync(outsideCache, path.join(claudeCacheGrandparent, 'storyteller'));
+  assert.throws(
+    () =>
+      installer.pruneSupersededCaches({
+        home: pruneHome,
+        version: '0.1.5',
+        harnesses: ['claude'],
+        env: { HOME: pruneHome, CLAUDE_CONFIG_DIR: path.join(pruneHome, '.claude') },
+      }),
+    /symlink/i
+  );
+  assert.equal(fs.existsSync(path.join(outsideCache, '0.0.1')), true, 'must not delete inside symlinked cache dir');
+
+  // 5. Oversized (> 2 MiB) and symlinked Claude settings.json fail closed without clobbering
+  const bigHome = path.join(base, 'big-home');
+  const bigClaude = path.join(bigHome, '.claude');
+  fs.mkdirSync(bigClaude, { recursive: true });
+  const bigSettingsPath = path.join(bigClaude, 'settings.json');
+  const bigPayload = `{"pad":"${'a'.repeat(2 * 1024 * 1024 + 64)}"}\n`;
+  fs.writeFileSync(bigSettingsPath, bigPayload, 'utf8');
+  const bigReport = installer.syncAllHarnesses({
+    dryRun: false,
+    autoPull: false,
+    harnesses: ['claude'],
+    bins: {},
+    env: {
+      HOME: bigHome,
+      USERPROFILE: bigHome,
+      CLAUDE_CONFIG_DIR: bigClaude,
+      CREW_CONFIG_DIR: path.join(bigHome, 'crew'),
+      PATH: '',
+    },
+  });
+  const bigClaudeRes = bigReport.results.find((r) => r.id === 'claude');
+  assert.equal(bigClaudeRes.status, 'error');
+  assert.match(bigClaudeRes.error, /exceeds|limit/i);
+  assert.equal(fs.statSync(bigSettingsPath).size, Buffer.byteLength(bigPayload, 'utf8'));
+});
+
+test('Bug Class 2: multiline/comment/whitespace TOML mergers for Grok & Codex fail closed without writing', (t) => {
+  const base = makeTempDir('storyteller-bc2-');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  // 1. Grok: triple-quoted multiline strings containing fake [plugins] header + [ plugins ] whitespace
+  const grokTripleQuote = [
+    '[notes]',
+    'banner = """',
+    '[plugins]',
+    'enabled = ["fake-in-triple-double"]',
+    '"""',
+    "literal = '''",
+    '[plugins]',
+    'enabled = ["fake-in-triple-single"]',
+    "'''",
+    '',
+    '[  plugins  ]',
+    'enabled = [',
+    '  "vendor:tool", # keep third-party ID',
+    '  "Acme_Plugin",',
+    '  "foo@bar",',
+    ']',
+  ].join('\n');
+  const grokMerged = installer.mergeGrokEnabledPluginsToml(grokTripleQuote, 'storyteller');
+  assert.ok(grokMerged.includes('fake-in-triple-double'), 'must preserve triple-double string content untouched');
+  assert.ok(grokMerged.includes('fake-in-triple-single'), 'must preserve triple-single string content untouched');
+  assert.ok(
+    grokMerged.includes('enabled = ["vendor:tool", "Acme_Plugin", "foo@bar", "storyteller"]'),
+    `expected third-party IDs preserved + storyteller added, got:\n${grokMerged}`
+  );
+
+  // 2. Grok: fail closed on unclosed [, unclosed quote, non-array enabled, invalid tokens, unclosed triple-quote
+  const badGrokTomls = [
+    '[plugins]\nenabled = ["a", "b"\n',
+    '[plugins]\nenabled = ["unclosed\n',
+    '[plugins]\nenabled = true\n',
+    '[plugins]\nenabled = "storyteller"\n',
+    '[plugins]\nenabled = [123]\n',
+    '[plugins]\nenabled = ["a" "b"]\n',
+    '[notes]\nx = """\nunclosed multiline\n',
+  ];
+  for (const bad of badGrokTomls) {
+    assert.throws(
+      () => installer.mergeGrokEnabledPluginsToml(bad, 'storyteller'),
+      /Invalid Grok config\.toml/,
+      `expected mergeGrokEnabledPluginsToml to fail closed on: ${JSON.stringify(bad)}`
+    );
+  }
+
+  // 3. Codex: ignores comments & triple-quoted strings, flips enabled = false past comments/other keys, inserts enabled = true if missing
+  const codexComplex = [
+    '# [plugins."storyteller@storyteller"]',
+    '# enabled = true',
+    'help = """',
+    '[marketplaces.storyteller]',
+    '[plugins."storyteller@storyteller"]',
+    'enabled = false',
+    '"""',
+    '',
+    '[plugins."storyteller@storyteller"]',
+    '# user disabled temporarily',
+    'channel = "stable"',
+    'enabled = false # keep inline comment',
+    '',
+    '[other]',
+    'flag = true',
+  ].join('\n');
+  const codexMerged = installer.mergeCodexConfigToml(codexComplex, installer.REPO_GIT_URL, 'storyteller');
+  assert.ok(codexMerged.includes('enabled = true # keep inline comment'));
+  assert.ok(codexMerged.includes('channel = "stable"'));
+  assert.ok(codexMerged.includes('[marketplaces.storyteller]\nsource_type = "git"'));
+  // Triple-quoted string interior remained untouched
+  assert.ok(codexMerged.includes('help = """\n[marketplaces.storyteller]\n[plugins."storyteller@storyteller"]\nenabled = false\n"""'));
+
+  // Missing enabled key inside existing plugin table inserts enabled = true
+  const codexMissingEnabled = '[plugins."storyteller@storyteller"]\nchannel = "beta"\n\n[other]\nx = 1\n';
+  const codexInserted = installer.mergeCodexConfigToml(codexMissingEnabled, installer.REPO_GIT_URL, 'storyteller');
+  assert.match(codexInserted, /\[plugins\."storyteller@storyteller"\]\nchannel = "beta"\nenabled = true\n\n\[other\]/);
+
+  // Malformed Codex TOML throws fail-closed
+  for (const bad of [
+    '[plugins."storyteller@storyteller"\nenabled = true\n',
+    '[plugins."storyteller@storyteller"]\nenabled = "yes"\n',
+    'broken_quote = "unterminated\n',
+    'unclosed_arr = [1, 2\n',
+    'not valid toml without equals\n',
+  ]) {
+    assert.throws(
+      () => installer.mergeCodexConfigToml(bad, installer.REPO_GIT_URL, 'storyteller'),
+      /Invalid Codex config\.toml/,
+      `expected mergeCodexConfigToml to fail closed on: ${JSON.stringify(bad)}`
+    );
+  }
+
+  // 4. syncGrok and syncCodex do NOT swallow TOML parse errors or clobber files on disk
+  const home = path.join(base, 'toml-err-home');
+  const grokCfg = path.join(home, '.grok', 'config.toml');
+  const codexCfg = path.join(home, '.codex', 'config.toml');
+  fs.mkdirSync(path.dirname(grokCfg), { recursive: true });
+  fs.mkdirSync(path.dirname(codexCfg), { recursive: true });
+  const badGrokRaw = '[plugins]\nenabled = ["unclosed\n';
+  const badCodexRaw = '[plugins."storyteller@storyteller"]\nenabled = "not-bool"\n';
+  fs.writeFileSync(grokCfg, badGrokRaw, 'utf8');
+  fs.writeFileSync(codexCfg, badCodexRaw, 'utf8');
+
+  const rep = installer.syncAllHarnesses({
+    dryRun: false,
+    autoPull: false,
+    harnesses: ['grok', 'codex'],
+    bins: {},
+    env: {
+      HOME: home,
+      USERPROFILE: home,
+      CODEX_HOME: path.join(home, '.codex'),
+      CREW_CONFIG_DIR: path.join(home, 'crew'),
+      PATH: '',
+    },
+  });
+  const grokR = rep.results.find((r) => r.id === 'grok');
+  const codexR = rep.results.find((r) => r.id === 'codex');
+  assert.equal(grokR.status, 'error');
+  assert.match(grokR.error, /Invalid Grok config\.toml/);
+  assert.equal(fs.readFileSync(grokCfg, 'utf8'), badGrokRaw, 'malformed Grok config.toml must not be overwritten');
+  assert.equal(codexR.status, 'error');
+  assert.match(codexR.error, /Invalid Codex config\.toml/);
+  assert.equal(fs.readFileSync(codexCfg, 'utf8'), badCodexRaw, 'malformed Codex config.toml must not be overwritten');
+});
+
+test('Bug Class 4: buildSafeSpawnSpec rejects .ps1/.vbs/.js/.jse/.wsf/.wsh/.hta, allows Program Files (x86), and resolveCmdShim rejects unsafe paths/symlinks', (t) => {
+  const base = makeTempDir('storyteller-bc4-');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  // 1. Unsafe Windows script extensions explicitly rejected fail-closed
+  for (const ext of ['.ps1', '.vbs', '.js', '.jse', '.wsf', '.wsh', '.hta', '.PS1', '.ps1 ']) {
+    const spec = installer.buildSafeSpawnSpec(`/usr/local/bin/tool${ext}`, ['--version']);
+    assert.equal(spec.ok, false, `must reject unsafe Windows script extension ${ext}`);
+    assert.match(spec.error, /unsafe Windows script extension/i);
+  }
+
+  // 2. Parentheses allowed in executable paths like C:\Program Files (x86)\...
+  const winExe = 'C:\\Program Files (x86)\\Claude\\claude.exe';
+  const okSpec = installer.buildSafeSpawnSpec(winExe, ['--version']);
+  assert.equal(okSpec.ok, true);
+  assert.equal(okSpec.command, winExe);
+  assert.equal(okSpec.shell, false);
+
+  // .cmd shim inside a (x86) directory resolves cleanly
+  const x86Dir = path.join(base, 'Program Files (x86)', 'npm');
+  const pkgDir = path.join(x86Dir, 'node_modules', 'demo');
+  fs.mkdirSync(pkgDir, { recursive: true });
+  const script = path.join(pkgDir, 'cli.js');
+  fs.writeFileSync(script, 'process.exit(0);\n', 'utf8');
+  const x86Cmd = path.join(x86Dir, 'demo.cmd');
+  fs.writeFileSync(x86Cmd, '@ECHO off\r\n"%dp0%\\node_modules\\demo\\cli.js" %*\r\n', 'utf8');
+  const x86Spec = installer.buildSafeSpawnSpec(x86Cmd, ['--help']);
+  assert.equal(x86Spec.ok, true);
+  assert.equal(x86Spec.command, process.execPath);
+  assert.equal(x86Spec.resolvedFromShim, true);
+
+  // 3. resolveCmdShim rejects \r, \n, \0, ", % and symlinked .cmd shims
+  for (const bad of [`${x86Cmd}\r`, `${x86Cmd}\n`, `${x86Cmd}\0`, `"${x86Cmd}"`, `${x86Dir}/%TEMP%.cmd`]) {
+    assert.equal(installer.resolveCmdShim(bad), null, `resolveCmdShim must reject ${JSON.stringify(bad)}`);
+  }
+  const symCmd = path.join(x86Dir, 'sym.cmd');
+  fs.symlinkSync(x86Cmd, symCmd);
+  assert.equal(installer.resolveCmdShim(symCmd), null, 'resolveCmdShim must reject symlinked .cmd shim');
+});
+
+test('Bug Class 5 & 6: fresh-install activation via binPath, CLI-failed reporting, corrupt JSON fail-closed + per-harness error isolation, and atomic writes / appendFileNoFollow', (t) => {
+  const base = makeTempDir('storyteller-bc56-');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  const isWin = process.platform === 'win32';
+  const stubDir = path.join(base, 'stubs');
+  fs.mkdirSync(stubDir, { recursive: true });
+  const makeStub = (name, exitCode) => {
+    if (isWin) {
+      const jsFile = path.join(stubDir, `${name}.js`);
+      fs.writeFileSync(jsFile, `process.exit(${exitCode});\n`, 'utf8');
+      const cmdFile = path.join(stubDir, `${name}.cmd`);
+      fs.writeFileSync(cmdFile, `@ECHO off\r\n"%dp0%\\${name}.js" %*\r\n`, 'utf8');
+      return cmdFile;
+    }
+    const shFile = path.join(stubDir, name);
+    fs.writeFileSync(shFile, `#!/bin/sh\nexit ${exitCode}\n`, 'utf8');
+    fs.chmodSync(shFile, 0o755);
+    return shFile;
+  };
+
+  // 1. Fresh-install activation from empty HOME using ONLY binPaths (no pre-existing ~/.claude, ~/.codex, ~/.grok, etc.)
+  const freshHome = path.join(base, 'fresh-home');
+  fs.mkdirSync(freshHome, { recursive: true });
+  const failStub = makeStub('fail-cli', 1);
+  const okStub = makeStub('ok-cli', 0);
+
+  const freshEnv = {
+    HOME: freshHome,
+    USERPROFILE: freshHome,
+    CLAUDE_CONFIG_DIR: path.join(freshHome, '.claude'),
+    CODEX_HOME: path.join(freshHome, '.codex'),
+    XDG_CONFIG_HOME: path.join(freshHome, '.config'),
+    CURSOR_CONFIG_DIR: path.join(freshHome, '.cursor'),
+    CREW_CONFIG_DIR: path.join(freshHome, 'crew'),
+    PATH: '',
+  };
+
+  const freshReport = installer.syncAllHarnesses({
+    dryRun: false,
+    autoPull: false,
+    env: freshEnv,
+    bins: {
+      claude: failStub, // fails CLI, must still create config files & NOT claim "CLI updated"
+      codex: okStub,
+      grok: okStub,
+      agy: okStub,
+      gemini: okStub,
+      copilot: failStub,
+      pi: okStub,
+      opencode: okStub,
+    },
+  });
+
+  // Claude created missing root dir & JSON configs, and did NOT falsely report "CLI updated"
+  const claudeR = freshReport.results.find((r) => r.id === 'claude');
+  assert.equal(claudeR.detected, true);
+  assert.equal(claudeR.status, undefined);
+  assert.equal(claudeR.action.includes('CLI updated'), false, 'failed CLI must not report CLI updated');
+  assert.equal(fs.existsSync(path.join(freshHome, '.claude', 'settings.json')), true);
+  assert.equal(fs.existsSync(path.join(freshHome, '.claude', 'plugins', 'known_marketplaces.json')), true);
+  assert.equal(fs.existsSync(path.join(freshHome, '.claude', 'plugins', 'installed_plugins.json')), true);
+  assert.equal(
+    fs.existsSync(path.join(freshHome, '.claude', 'plugins', 'cache', 'storyteller', 'storyteller', freshReport.version, 'lib', 'fs-safe.js')),
+    true,
+    'installed bundle must include lib/fs-safe.js'
+  );
+
+  // Codex created config.toml & reported CLI updated
+  const codexR = freshReport.results.find((r) => r.id === 'codex');
+  assert.equal(codexR.detected, true);
+  assert.ok(codexR.action.includes('CLI updated'));
+  const codexToml = fs.readFileSync(path.join(freshHome, '.codex', 'config.toml'), 'utf8');
+  assert.ok(codexToml.includes('[plugins."storyteller@storyteller"]'));
+  assert.ok(codexToml.includes('enabled = true'));
+
+  // Grok created registry.json & config.toml
+  assert.equal(fs.existsSync(path.join(freshHome, '.grok', 'installed-plugins', 'registry.json')), true);
+  assert.ok(fs.readFileSync(path.join(freshHome, '.grok', 'config.toml'), 'utf8').includes('enabled = ["storyteller"]'));
+
+  // Antigravity, Gemini, Copilot, Pi, OpenCode all created fresh installs
+  assert.equal(fs.existsSync(path.join(freshHome, '.gemini', 'config', 'plugins', 'storyteller', 'package.json')), true);
+  assert.equal(fs.existsSync(path.join(freshHome, '.gemini', 'extensions', 'storyteller', 'package.json')), true);
+  assert.equal(fs.existsSync(path.join(freshHome, '.copilot', 'plugins', 'storyteller', 'package.json')), true);
+  assert.equal(fs.existsSync(path.join(freshHome, '.pi', 'agent', 'extensions', 'storyteller', 'package.json')), true);
+  assert.equal(fs.existsSync(path.join(freshHome, '.config', 'opencode', 'plugins', 'storyteller.mjs')), true);
+  const copilotR = freshReport.results.find((r) => r.id === 'copilot');
+  assert.equal(copilotR.action.includes('CLI updated'), false, 'failed Copilot CLI must not report CLI updated');
+
+  // Zero leftover .tmp files across config directories
+  for (const dir of [
+    path.join(freshHome, '.claude'),
+    path.join(freshHome, '.claude', 'plugins'),
+    path.join(freshHome, '.codex'),
+    path.join(freshHome, '.grok'),
+    path.join(freshHome, '.grok', 'installed-plugins'),
+    path.join(freshHome, '.config', 'opencode', 'plugins'),
+    path.join(freshHome, 'crew', 'registry', 'personas'),
+  ]) {
+    const tmps = fs.readdirSync(dir).filter((f) => f.endsWith('.tmp'));
+    assert.deepEqual(tmps, [], `unexpected leftover .tmp files in ${dir}`);
+  }
+
+  // 2. Corrupt/non-object JSON fails closed AND isolates error so sibling harnesses + tooling + registry STILL succeed
+  const isoHome = path.join(base, 'iso-home');
+  fs.mkdirSync(path.join(isoHome, '.claude'), { recursive: true });
+  fs.mkdirSync(path.join(isoHome, '.codex'), { recursive: true });
+  fs.mkdirSync(path.join(isoHome, '.grok', 'installed-plugins'), { recursive: true });
+  const badSettingsRaw = '["not-an-object"]\n';
+  const badGrokRegRaw = '{"version":1,"repos":[]}\n';
+  fs.writeFileSync(path.join(isoHome, '.claude', 'settings.json'), badSettingsRaw, 'utf8');
+  fs.writeFileSync(path.join(isoHome, '.grok', 'installed-plugins', 'registry.json'), badGrokRegRaw, 'utf8');
+
+  const isoCrew = path.join(isoHome, 'crew');
+  const isoReport = installer.syncAllHarnesses({
+    dryRun: false,
+    autoPull: false,
+    harnesses: ['claude', 'codex', 'grok'],
+    bins: {},
+    env: {
+      HOME: isoHome,
+      USERPROFILE: isoHome,
+      CLAUDE_CONFIG_DIR: path.join(isoHome, '.claude'),
+      CODEX_HOME: path.join(isoHome, '.codex'),
+      CREW_CONFIG_DIR: isoCrew,
+      PATH: '',
+    },
+  });
+
+  const isoClaude = isoReport.results.find((r) => r.id === 'claude');
+  const isoCodex = isoReport.results.find((r) => r.id === 'codex');
+  const isoGrok = isoReport.results.find((r) => r.id === 'grok');
+  assert.equal(isoClaude.status, 'error');
+  assert.match(isoClaude.error, /expected top-level JSON object/);
+  assert.equal(fs.readFileSync(path.join(isoHome, '.claude', 'settings.json'), 'utf8'), badSettingsRaw);
+  assert.equal(isoGrok.status, 'error');
+  assert.match(isoGrok.error, /"repos" must be a JSON object/);
+  assert.equal(fs.readFileSync(path.join(isoHome, '.grok', 'installed-plugins', 'registry.json'), 'utf8'), badGrokRegRaw);
+  // Codex, tooling config, and Crew registry STILL succeeded!
+  assert.equal(isoCodex.detected, true);
+  assert.equal(isoCodex.status, undefined);
+  assert.equal(fs.existsSync(path.join(isoHome, '.codex', 'config.toml')), true);
+  assert.equal(isoReport.tooling.persisted, true);
+  assert.equal(isoReport.registry.ok, true);
+  assert.equal(fs.existsSync(path.join(isoCrew, 'registry', 'personas', 'storyteller.json')), true);
+
+  // 3. presence.jsonl refuses symlink via appendFileNoFollow
+  const symCrew = path.join(base, 'sym-crew');
+  fs.mkdirSync(path.join(symCrew, 'registry'), { recursive: true });
+  const decoyPresence = path.join(base, 'decoy-presence.jsonl');
+  fs.writeFileSync(decoyPresence, 'DO_NOT_TOUCH\n', 'utf8');
+  fs.symlinkSync(decoyPresence, path.join(symCrew, 'registry', 'presence.jsonl'));
+  assert.throws(
+    () =>
+      installer.registerPersonaPresence({
+        dryRun: false,
+        env: { HOME: base, USERPROFILE: base, CREW_CONFIG_DIR: symCrew, PATH: '' },
+      }),
+    /symlink/i
+  );
+  assert.equal(fs.readFileSync(decoyPresence, 'utf8'), 'DO_NOT_TOUCH\n');
+});
+
+test('Bug Class 7: trySafeAutoPull enforces main/origin/clean guards, autoPull defaults off, and findBinaryOnPath enforces POSIX X_OK', (t) => {
+  const base = makeTempDir('storyteller-bc7-');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  // 1. autoPull defaults off in syncAllHarnesses and surfaces autoPullResult
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  const rep = installer.syncAllHarnesses({
+    dryRun: true,
+    bins: {},
+    env: { HOME: home, USERPROFILE: home, CREW_CONFIG_DIR: path.join(home, 'crew'), PATH: '' },
+  });
+  assert.ok(rep.autoPullResult);
+  assert.equal(rep.autoPullResult.attempted, false);
+  assert.equal(rep.autoPullResult.ok, false);
+
+  // 2. trySafeAutoPull guards: missing gitBin & non-git dir
+  assert.equal(installer.trySafeAutoPull(null, process.env, base).skippedReason, 'git binary not found');
+  const gitBin = installer.findBinaryOnPath('git', process.env);
+  if (gitBin) {
+    assert.equal(installer.trySafeAutoPull(gitBin, process.env, base).skippedReason, 'not a git repository');
+
+    // Create real temp git repo to test non-main, detached HEAD, no origin, and dirty tree guards
+    const repo = path.join(base, 'git-repo');
+    fs.mkdirSync(repo, { recursive: true });
+    const git = (args) =>
+      spawnSync(gitBin, args, {
+        cwd: repo,
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Test',
+          GIT_AUTHOR_EMAIL: 'test@example.com',
+          GIT_COMMITTER_NAME: 'Test',
+          GIT_COMMITTER_EMAIL: 'test@example.com',
+        },
+        encoding: 'utf8',
+      });
+    git(['init', '-b', 'feature-x']);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'v1\n', 'utf8');
+    git(['add', 'a.txt']);
+    git(['commit', '-m', 'init']);
+
+    // Non-main branch skipped
+    const nonMain = installer.trySafeAutoPull(gitBin, process.env, repo);
+    assert.equal(nonMain.attempted, false);
+    assert.match(nonMain.skippedReason, /non-main branch/);
+
+    // Detached HEAD skipped
+    const headSha = git(['rev-parse', 'HEAD']).stdout.trim();
+    git(['checkout', '--detach', headSha]);
+    const detached = installer.trySafeAutoPull(gitBin, process.env, repo);
+    assert.equal(detached.attempted, false);
+    assert.equal(detached.skippedReason, 'detached HEAD');
+
+    // On main with no origin remote -> skipped
+    git(['checkout', '-b', 'main']);
+    const noOrigin = installer.trySafeAutoPull(gitBin, process.env, repo);
+    assert.equal(noOrigin.attempted, false);
+    assert.equal(noOrigin.skippedReason, 'no origin remote configured');
+
+    // With origin remote but dirty working tree -> skipped
+    git(['remote', 'add', 'origin', 'https://example.invalid/repo.git']);
+    fs.writeFileSync(path.join(repo, 'dirty.txt'), 'dirty\n', 'utf8');
+    const dirty = installer.trySafeAutoPull(gitBin, process.env, repo);
+    assert.equal(dirty.attempted, false);
+    assert.equal(dirty.skippedReason, 'dirty working tree');
+  }
+
+  // 3. findBinaryOnPath skips non-executable 0o644 file on POSIX and finds 0o755 executable later in PATH
+  if (process.platform !== 'win32') {
+    const dir1 = path.join(base, 'bin1');
+    const dir2 = path.join(base, 'bin2');
+    fs.mkdirSync(dir1, { recursive: true });
+    fs.mkdirSync(dir2, { recursive: true });
+    const nonExec = path.join(dir1, 'fakeharness');
+    const execBin = path.join(dir2, 'fakeharness');
+    fs.writeFileSync(nonExec, '#!/bin/sh\necho nope\n', 'utf8');
+    fs.chmodSync(nonExec, 0o644);
+    fs.writeFileSync(execBin, '#!/bin/sh\necho ok\n', 'utf8');
+    fs.chmodSync(execBin, 0o755);
+
+    const found = installer.findBinaryOnPath('fakeharness', {
+      HOME: base,
+      PATH: `${dir1}:${dir2}`,
+    });
+    assert.equal(found, execBin, 'findBinaryOnPath must enforce POSIX X_OK');
+  }
+});
+
+test('Bug Class 8: --mirror-skills prunes duplicate standalone skills by default and mirrors when opted in', (t) => {
+  const base = makeTempDir('storyteller-bc8-');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  const env = {
+    HOME: base,
+    USERPROFILE: base,
+    CLAUDE_CONFIG_DIR: path.join(base, '.claude'),
+    CODEX_HOME: path.join(base, '.codex'),
+    CURSOR_CONFIG_DIR: path.join(base, '.cursor'),
+    CREW_CONFIG_DIR: path.join(base, 'crew'),
+    PATH: '',
+  };
+
+  // Seed duplicate StoryTeller standalone skills AND unrelated third-party skills across Claude, Codex, Grok, Cursor
+  const roots = [
+    path.join(base, '.claude'),
+    path.join(base, '.codex'),
+    path.join(base, '.grok'),
+    path.join(base, '.cursor'),
+  ];
+  for (const r of roots) {
+    fs.mkdirSync(path.join(r, 'skills', 'storyteller'), { recursive: true });
+    fs.writeFileSync(path.join(r, 'skills', 'storyteller', 'SKILL.md'), '# stale dup\n', 'utf8');
+    fs.mkdirSync(path.join(r, 'skills', 'storyteller-copy'), { recursive: true });
+    fs.writeFileSync(path.join(r, 'skills', 'storyteller-copy', 'SKILL.md'), '# stale dup\n', 'utf8');
+    fs.mkdirSync(path.join(r, 'skills', 'unrelated-vendor'), { recursive: true });
+    fs.writeFileSync(path.join(r, 'skills', 'unrelated-vendor', 'SKILL.md'), '# keep me\n', 'utf8');
+  }
+
+  // 1. Default (mirrorSkills: false) prunes duplicate StoryTeller skills while preserving unrelated third-party skills
+  const prunedReport = installer.syncAllHarnesses({
+    dryRun: false,
+    autoPull: false,
+    harnesses: ['claude', 'codex', 'grok', 'cursor'],
+    bins: {},
+    env,
+  });
+  assert.equal(prunedReport.mirrorSkills, false);
+  for (const r of roots) {
+    assert.equal(fs.existsSync(path.join(r, 'skills', 'storyteller')), false, `must prune duplicate in ${r}`);
+    assert.equal(fs.existsSync(path.join(r, 'skills', 'storyteller-copy')), false, `must prune duplicate in ${r}`);
+    assert.equal(
+      fs.existsSync(path.join(r, 'skills', 'unrelated-vendor', 'SKILL.md')),
+      true,
+      `must preserve unrelated skill in ${r}`
+    );
+  }
+
+  // 2. --mirror-skills (mirrorSkills: true) mirrors all owned StoryTeller skills into standalone skills dirs
+  const mirroredReport = installer.syncAllHarnesses({
+    dryRun: false,
+    autoPull: false,
+    mirrorSkills: true,
+    harnesses: ['claude', 'codex', 'grok', 'cursor'],
+    bins: {},
+    env,
+  });
+  assert.equal(mirroredReport.mirrorSkills, true);
+  for (const r of roots) {
+    assert.equal(fs.existsSync(path.join(r, 'skills', 'storyteller', 'SKILL.md')), true, `must mirror skill in ${r}`);
+    assert.equal(fs.existsSync(path.join(r, 'skills', 'storyteller-copy', 'SKILL.md')), true, `must mirror skill in ${r}`);
+    assert.equal(fs.existsSync(path.join(r, 'skills', 'unrelated-vendor', 'SKILL.md')), true);
+  }
+
+  // 3. formatUsage documents --pull and --mirror-skills
+  const usage = installer.formatUsage();
+  assert.ok(usage.includes('--pull'));
+  assert.ok(usage.includes('--mirror-skills'));
 });

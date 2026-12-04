@@ -9,3 +9,5 @@ worktrees/
 .sloptimize/
 /rustygraphify-out/
 coverage/
+.maestro/
+.crew/flashmob/
