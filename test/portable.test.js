@@ -211,7 +211,7 @@ test('AGENTS.md enforces <= 110 lines, byte-identity with SKILL.md body, locked 
   assert.ok(agentsLines.length <= 110, `AGENTS.md exceeds 110 lines: ${agentsLines.length}`);
 
   const skillRaw = readText('skills/storyteller/SKILL.md');
-  const fmMatch = skillRaw.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n+/);
+  const fmMatch = skillRaw.match(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n)+/);
   assert.ok(fmMatch, 'skills/storyteller/SKILL.md must start with YAML frontmatter');
   const skillBody = skillRaw.slice(fmMatch[0].length);
 

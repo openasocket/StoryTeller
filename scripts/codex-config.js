@@ -200,7 +200,10 @@ async function migrateWithAppServer({ binary, codexHome }) {
     child.stdin.end();
     killTimer ||= setTimeout(() => child.kill('SIGKILL'), 1000);
   };
-  child.once('close', () => clearTimeout(killTimer));
+  child.once('close', () => {
+    clearTimeout(killTimer);
+    fail(new Error('Codex app-server exited before completing migration.'));
+  });
   const fail = (error) => {
     for (const { reject } of pending.values()) reject(error);
     pending.clear();
@@ -208,8 +211,9 @@ async function migrateWithAppServer({ binary, codexHome }) {
   const timer = setTimeout(() => { fail(new Error('Codex config migration timed out.')); stop(); }, TIMEOUT_MS);
   process.once('SIGTERM', stop);
   child.on('error', fail);
-  child.on('exit', () => fail(new Error('Codex app-server exited before completing migration.')));
-  child.stdin.on('error', fail);
+  child.stdin.on('error', (error) => {
+    if (!error || error.code !== 'EPIPE') fail(error);
+  });
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk) => {
     receivedBytes += Buffer.byteLength(chunk);
