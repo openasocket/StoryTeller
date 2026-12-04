@@ -6,6 +6,12 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const {
+  DEFAULT_MAX_CONFIG_BYTES,
+  assertNoAncestorSymlinks,
+  readRegularFileBounded,
+  parseJsonPlainObject,
+} = require('../lib/fs-safe');
 
 const VALID_TOOLING_MODES = new Set(['auto', 'enabled', 'disabled']);
 const SAFE_BINARY_NAME_RE = /^[A-Za-z0-9._-]+$/;
@@ -64,6 +70,7 @@ function sanitizePromptPath(raw) {
 function isRegularNonSymlinkFile(filePath) {
   if (!filePath || typeof filePath !== 'string') return false;
   try {
+    assertNoAncestorSymlinks(filePath, 'prompt file');
     const st = fs.lstatSync(filePath);
     return !st.isSymbolicLink() && st.isFile();
   } catch {
@@ -82,15 +89,19 @@ function isExistingRegularFile(filePath) {
 
 function readJsonObjectSafe(filePath) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    const raw = readRegularFileBounded(
+      filePath,
+      DEFAULT_MAX_CONFIG_BYTES,
+      'tooling JSON config'
+    );
+    return parseJsonPlainObject(raw, 'tooling JSON config');
   } catch {
-    return {};
+    return null;
   }
 }
 
 function readCrewRegistryTooling(env = process.env) {
-  const reg = readJsonObjectSafe(crewRegistryPath(env));
+  const reg = readJsonObjectSafe(crewRegistryPath(env)) || {};
   const execModel =
     reg.executiveModel && typeof reg.executiveModel === 'object' ? reg.executiveModel : {};
   const integration =
@@ -110,7 +121,7 @@ function readCrewRegistryTooling(env = process.env) {
 }
 
 function readPersistedToolingConfig(env = process.env) {
-  const cfg = readJsonObjectSafe(personaConfigPath(env));
+  const cfg = readJsonObjectSafe(personaConfigPath(env)) || {};
   const tooling = cfg.tooling && typeof cfg.tooling === 'object' ? cfg.tooling : {};
   return {
     sloptimize: tryNormalizeToolingMode(tooling.sloptimize),
@@ -203,7 +214,7 @@ function findExecutableOnPath(binaryName, env = process.env) {
       env && typeof env.PATHEXT === 'string' && env.PATHEXT.trim()
         ? env.PATHEXT.split(';').filter(Boolean)
         : ['.exe', '.cmd', '.bat'];
-    exts = rawExts.map((e) => e.toLowerCase()).filter((e) => SAFE_WIN_PATHEXT.has(e));
+    exts = rawExts.map((e) => e.trim().toLowerCase()).filter((e) => SAFE_WIN_PATHEXT.has(e));
     if (exts.length === 0) exts = ['.exe', '.cmd', '.bat'];
   }
 

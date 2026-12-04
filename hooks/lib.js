@@ -8,6 +8,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createHash } = require('crypto');
+const {
+  DEFAULT_MAX_CONFIG_BYTES,
+  assertNoAncestorSymlinks,
+  readRegularFileBounded,
+  parseJsonPlainObject,
+  writeAtomicNoFollow,
+} = require('../lib/fs-safe');
 const { detectCrewEnsemble, formatEnsembleRules } = require('./ensemble');
 const {
   normalizeToolingMode,
@@ -22,8 +29,6 @@ const DEFAULT_LEVEL = 'full';
 const PERSONAS = ['nate', 'nora'];
 const DEFAULT_PERSONA = 'nate';
 const MAX_INPUT = 4 * 1024 * 1024;
-
-let atomicNonce = 0;
 
 function normalizeLevel(value) {
   const v = String(value || '').trim().toLowerCase();
@@ -74,8 +79,12 @@ function personaConfigPath(env = process.env) {
 
 function readPersonaConfig(env = process.env) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(personaConfigPath(env), 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    const raw = readRegularFileBounded(
+      personaConfigPath(env),
+      DEFAULT_MAX_CONFIG_BYTES,
+      'StoryTeller persona config'
+    );
+    return parseJsonPlainObject(raw, 'StoryTeller persona config');
   } catch {
     return {};
   }
@@ -112,18 +121,18 @@ function personaStatePath(sessionId, env = process.env) {
   return path.join(stateDir(env), `${key}.persona`);
 }
 
-function writeAtomic(filePath, content) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  const tmpFile = `${filePath}.${process.pid}.${Date.now()}-${++atomicNonce}.tmp`;
-  fs.writeFileSync(tmpFile, content, { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmpFile, filePath);
+function writeAtomic(filePath, content, mode = 0o600) {
+  const resolved = path.resolve(filePath);
+  assertNoAncestorSymlinks(resolved, 'file');
+  fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 });
+  writeAtomicNoFollow(resolved, content, 'file', mode);
 }
 
 function readLevel(sessionId, env = process.env) {
   const file = statePath(sessionId, env);
   if (file) {
     try {
-      const value = normalizeLevel(fs.readFileSync(file, 'utf8'));
+      const value = normalizeLevel(readRegularFileBounded(file, 256, 'session level state'));
       if (value) return value;
     } catch {
       // No session state written yet
@@ -150,7 +159,7 @@ function readPersona(sessionId, env = process.env) {
   const file = personaStatePath(sessionId, env);
   if (file) {
     try {
-      const value = normalizePersona(fs.readFileSync(file, 'utf8'));
+      const value = normalizePersona(readRegularFileBounded(file, 256, 'session persona state'));
       if (value) return value;
     } catch {
       // No session persona written yet
@@ -182,10 +191,8 @@ function recordGuardBlock(sessionId, kind, cwd = process.cwd(), env = process.en
     const file = guardStatsPath(env);
     let data = { total: 0, sessions: {}, projects: {} };
     try {
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        data = parsed;
-      }
+      const raw = readRegularFileBounded(file, DEFAULT_MAX_CONFIG_BYTES, 'guard stats');
+      data = parseJsonPlainObject(raw, 'guard stats');
     } catch {
       // Fresh guard stats file
     }
@@ -212,14 +219,13 @@ function recordGuardBlock(sessionId, kind, cwd = process.cwd(), env = process.en
 
 function readGuardStats(env = process.env) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(guardStatsPath(env), 'utf8'));
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return {
-        total: Number(parsed.total) || 0,
-        sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
-        projects: parsed.projects && typeof parsed.projects === 'object' ? parsed.projects : {},
-      };
-    }
+    const raw = readRegularFileBounded(guardStatsPath(env), DEFAULT_MAX_CONFIG_BYTES, 'guard stats');
+    const parsed = parseJsonPlainObject(raw, 'guard stats');
+    return {
+      total: Number(parsed.total) || 0,
+      sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
+      projects: parsed.projects && typeof parsed.projects === 'object' ? parsed.projects : {},
+    };
   } catch {
     // Missing or unreadable stats file
   }
@@ -305,10 +311,13 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
   const normalizedLevel = normalizeLevel(level) || DEFAULT_LEVEL;
   let body = '';
   try {
-    body = fs.readFileSync(SKILL_PATH, 'utf8').replace(/^---[\s\S]*?---\s*/, '');
+    body = readRegularFileBounded(SKILL_PATH, DEFAULT_MAX_CONFIG_BYTES, 'StoryTeller skill').replace(
+      /^---[\s\S]*?---\s*/,
+      ''
+    );
   } catch {
     try {
-      body = fs.readFileSync(AGENTS_PATH, 'utf8');
+      body = readRegularFileBounded(AGENTS_PATH, DEFAULT_MAX_CONFIG_BYTES, 'StoryTeller AGENTS');
     } catch {
       body = FALLBACK_PITCH;
     }
