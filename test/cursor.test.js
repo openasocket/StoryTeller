@@ -69,7 +69,7 @@ test('Cursor plugin manifests, .mdc rule, and cursor-hooks.json match package.js
     assert.ok(cursorHooks.hooks[ev][0].command.includes('cursor-adapter.js'));
   }
 
-  assert.ok(mdcRule.startsWith('---\n'), '.mdc rule must have YAML frontmatter');
+  assert.ok(/^---\r?\n/.test(mdcRule), '.mdc rule must have YAML frontmatter');
   assert.ok(mdcRule.includes('alwaysApply: false'), '.mdc rule must default to lazy alwaysApply: false');
 });
 
@@ -187,7 +187,7 @@ test('Cursor sync installs plugin (with lib/fs-safe.js), rules, agents, hooks, p
     const hooksAfter = JSON.parse(fs.readFileSync(path.join(cursorDir, 'hooks.json'), 'utf8'));
     assert.strictEqual(hooksAfter.hooks.sessionStart.length, 2);
     assert.ok(hooksAfter.hooks.sessionStart.some((h) => h.command.includes('custom-hook.js')));
-    assert.ok(hooksAfter.hooks.sessionStart.some((h) => h.command.includes('storyteller/hooks/cursor-adapter.js')));
+    assert.ok(hooksAfter.hooks.sessionStart.some((h) => h.command.replace(/\\/g, '/').includes('storyteller/hooks/cursor-adapter.js')));
 
     // Second merge is idempotent (no duplicate entries)
     const mergedAgain = mergeCursorHooksJson(hooksAfter, 'storyteller', path.join(cursorDir, 'plugins', 'storyteller'));
@@ -463,7 +463,7 @@ test('codex-config.js rejects symlinked/oversized config.toml, unsafe binaries (
 
     if (process.platform !== 'win32') {
       const fakeBin = path.join(tmpDir, 'fake-codex-array');
-      fs.writeFileSync(fakeBin, '#!/bin/sh\necho "[]"\n', { mode: 0o755 });
+      fs.writeFileSync(fakeBin, '#!/bin/sh\nIFS= read -r _line\necho "[]"\n', { mode: 0o755 });
       fs.chmodSync(fakeBin, 0o755);
       await assert.rejects(
         () => migrateWithAppServer({ binary: fakeBin, codexHome: validHome }),

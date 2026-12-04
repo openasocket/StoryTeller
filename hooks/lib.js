@@ -326,7 +326,7 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
   return (
     `STORYTELLER MODE ACTIVE (${label}), level: ${normalizedLevel}. ` +
     'Switch: /storyteller|/nate|/nora [lite|full|paranoid|off].\n\n' +
-    body.trim()
+    body.replace(/\r\n/g, '\n').trim()
   );
 }
 
