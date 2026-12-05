@@ -38,7 +38,7 @@ Include: `Executive Ask Challenged`, `Why the Crew Is Pushing Back`, `Crew's Rec
 
 ## 4. Output Format
 
-Present the locked positioning brief and recommended `.storyteller.json` update (censored: zero URLs, IPs, emails, secrets, or local filesystem paths):
+Present the locked positioning brief and recommended `.storyteller.json` update (censored: zero secrets, raw URLs, internal hostnames, IPs, emails, or local filesystem paths):
 
 - **`positioningThesis`:** `<1-sentence differentiated wedge>`
 - **`icpSegments` entry (`ICP-XX`):** `segment`, `acutePain`, `displacedAlternative`, `secondsToClarity`

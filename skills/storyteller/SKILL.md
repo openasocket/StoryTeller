@@ -1,7 +1,7 @@
 ---
 name: storyteller
 description: "Narrative Nate/Nora: strategic marketing, ICP positioning, proof-backed copy, SEO/AEO, and attribution-wired launches."
-argument-hint: "[lite|full|paranoid|off|persona nate|nora|thesis <text>|icp <text>|claim <text>|campaign <text>|brief|pushback <text>|audit|memory inspect|pin|edit|forget|reset|crew|share on|off]"
+argument-hint: "[on|off|status|lite|full|paranoid|persona nate|nora|thesis <text>|icp <text>|claim <text>|campaign <text>|brief|pushback <text>|audit|memory inspect|list|pin|edit|forget|reset|crew|share on|off|<prompt>]"
 disable-model-invocation: true
 ---
 
