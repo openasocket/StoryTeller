@@ -11,6 +11,7 @@ worktrees/
 coverage/
 .maestro/
 .crew/flashmob/
+.local/
 .ai-audit/
 .agents/hooks.json
 .agents/mcp_config.json
