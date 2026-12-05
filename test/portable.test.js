@@ -254,6 +254,24 @@ test('AGENTS.md enforces <= 110 lines, byte-identity with SKILL.md body, locked 
     /End every reply with the ICP & wedge, the shipped proof, and the attribution signal\./
   );
 
+  // Fleet-wide commit trailer + structured commit body + explicit release notes policy
+  for (const rel of ['AGENTS.md', 'agents/storyteller.md', '.github/copilot-instructions.md', 'rules/storyteller.mdc']) {
+    const raw = readText(rel);
+    assert.ok(
+      raw.includes('Crew: StoryTeller') && raw.includes('CREW_GIT_TRAILERS=0'),
+      `${rel} must enforce the Crew: git commit trailer and opt-out`
+    );
+    assert.match(
+      raw,
+      /bulleted body/i,
+      `${rel} must require a bulleted commit body (no bare 1-line commits)`
+    );
+    assert.ok(
+      raw.includes('--notes') && raw.includes('--generate-notes'),
+      `${rel} must require explicit Markdown --notes and prohibit bare --generate-notes alone`
+    );
+  }
+
   // Branch skills align with docsCopy tiering and 4-part launch delta brief
   const copySkill = readText('skills/storyteller-copy/SKILL.md');
   assert.ok(copySkill.includes('docsCopy'), 'skills/storyteller-copy/SKILL.md must specify docsCopy tier guidance');

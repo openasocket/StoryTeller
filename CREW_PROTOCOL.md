@@ -79,6 +79,9 @@ const CREW_PIPELINE_ORDER = [
   - `.storyteller.json`, `.rainmaker-inbox.jsonl`, all sibling Crew stores, and `$CREW_CONFIG_DIR` memory stores are strictly censored against hardcoded secrets, raw URLs (`http://`, `https://`), internal hostnames, IPv4 addresses, email addresses, and absolute POSIX or Windows local filesystem paths.
 - **Regulated Copy Lock (`INV-DC-10`):**
   - Inside regulated enclaves (`cmmc`, `finsec`, `hipaa`, `regulated`), StoryTeller blocks any marketing copy or store claim asserting formal regulatory certification; approved language is always *"Control Readiness & Pre-Assessment Evidence"*.
+- **Mandatory Git Commits, `Crew:` Trailer & Explicit Release Notes:**
+  - **Every git commit** created by StoryTeller MUST include a clear subject line plus a concise bulleted body describing what changed and how it was verified (never bare 1-line commits without context), ending with **one** single-line `Crew:` trailer (`Crew: StoryTeller (<short-skill>) <https://thecrewis.here/storyteller>`, `Crew: StoryTeller <https://thecrewis.here/storyteller>`, or `plan.gitTrailer` during a FlashMob run; combine multiple personas on one line linking `https://thecrewis.here`), skipped ONLY if explicitly opted out via `CREW_GIT_TRAILERS=0` or `"gitTrailers": false` in `.crew.json` / `$CREW_CONFIG_DIR/registry.json`.
+  - **Every tag / GitHub Release** MUST include explicit written Markdown release notes (`gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."` or `--notes-file`) covering `## What's Changed`, highlights, commits included, verification results, and a `**Full Changelog**` compare link. **NEVER** rely on bare `gh release create --generate-notes` alone (GitHub omits direct-to-main commits and produces empty 1-line changelog links).
 
 ---
 
