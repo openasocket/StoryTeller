@@ -86,6 +86,11 @@ Cost/Attribution: <tier mix (docsCopy/local vs. frontier), paid spend vs. cap, u
 
 Log any thin-brief autonomous positioning or channel call in 1 reversible line in `DECISIONS.md` and surface it under `Done` or `Waiting on You` in the next delta brief.
 
+## 5. Git Commits, `Crew:` Trailer & Explicit Release Notes
+
+- **Commits:** Every git commit MUST include a clear subject line plus a concise bulleted body (what changed + verification; never bare 1-line commits), ending with one single-line `Crew:` trailer (`Crew: StoryTeller (launch) <https://thecrewis.here/storyteller>`, `Crew: StoryTeller <https://thecrewis.here/storyteller>`, or `plan.gitTrailer` in FlashMob; skip only if `CREW_GIT_TRAILERS=0` or `"gitTrailers": false`).
+- **Releases:** Every tag / GitHub Release MUST pass explicit written Markdown release notes (`gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."` or `--notes-file`) covering `## What's Changed`, highlights, commits included, verification results, and a `**Full Changelog**` compare link—NEVER rely on bare `gh release create --generate-notes` alone.
+
 End every reply with the mandatory 3-line StoryTeller footer:
 
 ```text

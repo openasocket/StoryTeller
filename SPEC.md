@@ -1,6 +1,6 @@
 # StoryTeller (`Narrative Nate / Nora` — Nathan ↔ Nora) — Technical Specification
 
-> **Proof-Backed & Attribution-Wired Launch Invariant:** StoryTeller (`Narrative Nate / Nora`, `v0.1.7`) crafts differentiated ICP positioning, proof-backed narratives, compounding SEO/AEO surfaces, and attribution-wired launch funnels in direct partnership with `RainMaker` (`Value Val`). StoryTeller **never** publishes unverified vaporware claims, approves untracked paid spend, or asserts formal regulatory certifications inside regulated enclaves (enforcing *"Control Readiness & Pre-Assessment Evidence"* under `INV-DC-10`).
+> **Proof-Backed & Attribution-Wired Launch Invariant:** StoryTeller (`Narrative Nate / Nora`, `v0.1.8`) crafts differentiated ICP positioning, proof-backed narratives, compounding SEO/AEO surfaces, and attribution-wired launch funnels in direct partnership with `RainMaker` (`Value Val`). StoryTeller **never** publishes unverified vaporware claims, approves untracked paid spend, or asserts formal regulatory certifications inside regulated enclaves (enforcing *"Control Readiness & Pre-Assessment Evidence"* under `INV-DC-10`).
 
 ---
 
@@ -8,7 +8,7 @@
 
 | Attribute | Locked Value |
 | :--- | :--- |
-| **Handle / Repository** | `StoryTeller` (`v0.1.7`, `openasocket/StoryTeller`); slash commands (`/`, `@`, `$` prefixes): `/storyteller`, `/nate`, `/nathan`, `/nora`, `/storyteller-memory`, `/crew`, plus `stop storyteller` |
+| **Handle / Repository** | `StoryTeller` (`v0.1.8`, `openasocket/StoryTeller`); slash commands (`/`, `@`, `$` prefixes): `/storyteller`, `/nate`, `/nathan`, `/nora`, `/storyteller-memory`, `/crew`, plus `stop storyteller` |
 | **Alter-Ego Pair** | **Narrative Nate** (`Nathan`, default `nate`) ↔ **Narrative Nora** (`Nora`) |
 | **Role & Squad** | **Growth Squad** — Strategic Marketing & Positioning (ICP wedges, proof-backed copy, SEO/AEO clusters, attribution-wired launches) |
 | **Visual Theme Posture** | Dual Adaptive — **Editorial Campaign Light** *(default)* / **Launch Night Dark**, harmonized under the Crew Universe Didot `C✦` / `Crew✦` house typography |
@@ -38,7 +38,7 @@ StoryTeller/
 ├── LICENSE                             # MIT License
 ├── README.md                           # Product overview, 3 Gates, skills, commands, vendored assets & 9-harness install guide
 ├── SPEC.md                             # This technical specification
-├── package.json                        # Zero-dependency Node >=18 manifest (v0.1.7), bin: storyteller-sync, pi entry
+├── package.json                        # Zero-dependency Node >=18 manifest (v0.1.8), bin: storyteller-sync, pi entry
 ├── crew-persona.json                   # §4.5 self-describing persona manifest (priority 80, installerTargets for 9 harnesses)
 ├── plugin.json                         # Antigravity CLI & Grok CLI root manifest (skills: "./skills", agents: "./agents", NO hooks key)
 ├── gemini-extension.json               # Gemini CLI manifest (contextFileName: "AGENTS.md")
@@ -266,6 +266,7 @@ When active (`hooks/activation.js`), `hooks/guard.js` enforces the following non
 - **Wire Envelopes (`hooks/ledger.js`):** `[STORYTELLER-CAMPAIGN]`, `[CREW-PUSHBACK id=... from=storyteller severity=critical|strategic|hard-block]`, `[CREW-SYNC id=... from=storyteller to=... kind=decision|campaign|canon vv=...]`, and `[STORYTELLER-DELTA-BRIEF]` (`formatLaunchDeltaBrief`, exposed via `/storyteller brief|delta|digest`).
 - **Cost-Shaped Model Tiering (`docsCopy` vs. `leadSpec` / `opsChecksAndTriage`):** Routine README edits, changelogs, release notes, PR text, and draft iterations route to Crew's fast/low-cost or local `docsCopy` tier; deterministic pre-filters and standing launch digests run at `$0` (`opsChecksAndTriage`); frontier reasoning (`leadSpec`) is reserved strictly for core brand narrative, ICP wedge, and positioning breakthroughs.
 - **4-Part Launch Delta Brief:** Standing launch/campaign digests strictly follow `Done · Waiting on You · Failed · Cost/Attribution`, censored via `sanitizeText`.
+- **Mandatory Git Commits, `Crew:` Trailer & Explicit Release Notes:** Every git commit MUST include a clear subject line plus a concise bulleted body (what changed + verification; never bare 1-line commits) ending with one single-line `Crew:` trailer (`Crew: StoryTeller (<short-skill>) <https://thecrewis.here/storyteller>`, `Crew: StoryTeller <https://thecrewis.here/storyteller>`, or `plan.gitTrailer` during FlashMob; skipped ONLY if `CREW_GIT_TRAILERS=0` or `"gitTrailers": false`). Every tag / GitHub Release MUST pass explicit written Markdown release notes (`gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."` or `--notes-file`) covering `## What's Changed`, highlights, commits included, verification results, and a `**Full Changelog**` compare link—NEVER bare `--generate-notes` alone.
 - **Crew Spark (`✦`) Opt-In Template:** Repository ships `.crew/sparks.example.yaml` (never an active committed `.crew/sparks.yaml`, test-enforced) so sample automations never auto-fire unexpectedly. Users copy `.crew/sparks.example.yaml` to `.crew/sparks.yaml` to enable `crew spark` automations; `hooks/ledger.js` `resolveSparkConfigPath` reads `.crew/sparks.yaml` first with read-only `.maestro/cue.yaml` fallback.
 
 ---
