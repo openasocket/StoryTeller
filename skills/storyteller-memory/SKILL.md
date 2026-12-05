@@ -1,7 +1,7 @@
 ---
 name: storyteller-memory
 description: "Inspect, pin, edit, forget, or reset StoryTeller 3-tier memory in $CREW_CONFIG_DIR with enclave isolation and anti-poisoning gates."
-argument-hint: "[inspect|pin <id>|edit <id> <text>|forget <id>|reset]"
+argument-hint: "[inspect|list|pin <id>|edit <id> <text>|forget <id>|reset [all|preferences|insights|learned-skills|dead-ends]]"
 disable-model-invocation: true
 ---
 
@@ -34,7 +34,7 @@ Resolve the active `enclave` and `teamSlug` from `.storyteller.json` (`commercia
 Every line written to `preferences.jsonl`, `insights.jsonl`, `dead-ends.jsonl`, `causal-graph.jsonl`, or `grpo-signals.jsonl` MUST satisfy:
 
 - **Size & Line Ending:** Strictly `< 4096` bytes (`Buffer.byteLength(line, 'utf8') < 4096`), LF-only (`\n`, zero `\r\n`).
-- **Scrubbed:** Zero secrets, raw URLs (`http://`, `https://`), internal hostnames, IPv4/IPv6 addresses, emails, or absolute local filesystem paths.
+- **Scrubbed:** Zero secrets, raw URLs (`http://`, `https://`), internal hostnames, IPv4 addresses, emails, or absolute local filesystem paths.
 - **Canonical Fields:** `{ id, personaId: "storyteller", bucket, scope, trustTier, classification, confidence, grpoScore, supersedes, createdAtIso, lastConfirmedIso, summary, tags }`.
 
 ## 3. Non-Bypassable Self-Improvement & Security Gates
@@ -45,15 +45,15 @@ Every line written to `preferences.jsonl`, `insights.jsonl`, `dead-ends.jsonl`, 
 4. **Deviation-Driven Injection & Token Budgets:** Inject only a compact `.storyteller.json` digest (`<= 800` tokens / `<= 3,200` chars) plus a top-K memory slice (`<= 1,500–2,500` tokens / `6,000` chars default, `10,000` chars hard ceiling) ranked by task/ICP/failure-signature overlap, `pinned`, `confidence`, and `grpoScore`—never raw `.json` store dumps.
 5. **Training-Free GRPO Passive Scoring:** Append passive objective outcome signals (`vv_accepted`, `claim_verified`, `conversion_lift`, `user_override`, `claim_rejected`, `funnel_miss`) to the scope-matched `grpo-signals.jsonl` and update `grpoScore` deterministically within `[-10, 10]`.
 
-## 4. Inspector Verbs (`inspect | pin | edit | forget | reset`)
+## 4. Inspector Verbs (`inspect | list | pin | edit | forget | reset`)
 
 | Action | Syntax | Behavior |
 |---|---|---|
-| `inspect` | `/storyteller-memory inspect` | Displays active scope (`commercial` or `enclaves/<enclave-id>`), bucket counts vs. caps (`24/32/20/32`), top entries with `id`, `confidence`, `grpoScore`, `pinned`, `lastConfirmedIso`, and recent `grpo-signals.jsonl` counts. |
+| `inspect` (`list`) | `/storyteller-memory inspect` (alias: `/storyteller-memory list`) | Displays active scope (`commercial` or `enclaves/<enclave-id>`), bucket counts vs. caps (`24/32/20/32`), total `grpo-signals` count, and top entries with `id`, `[PIN]` marker, `conf`, `grpo`, and `summary` (with `lastConfirmedIso` stored on the underlying JSON records returned by `inspectMemory()`). |
 | `pin` | `/storyteller-memory pin <id>` | Locks `pinned: true` and refreshes `lastConfirmedIso` on a Tier 1 entry so anti-rut decay does not attenuate it. |
 | `edit` | `/storyteller-memory edit <id> <text>` | Updates the entry's `summary` (re-enforcing censorship, `< 4096`B LF-only bounds, Compartment Wall, and Memory Write Authority) and refreshes `lastConfirmedIso`. |
 | `forget` | `/storyteller-memory forget <id>` | Permanently deletes the specified entry from its Tier 1 bucket (`preferences.jsonl`, `insights.jsonl`, `dead-ends.jsonl`, or `learned-skills/<slug>.md`). |
-| `reset` | `/storyteller-memory reset` | Clears StoryTeller's Tier 1 memory buckets for the active enclave scope only (never touches sibling Crew personas or cross-enclave compartments). |
+| `reset` | `/storyteller-memory reset [all\|preferences\|insights\|learned-skills\|dead-ends]` | Clears StoryTeller's Tier 1 memory (defaults to `all`, or a single specified `[bucket]`) for the active enclave scope only (never touches sibling Crew personas or cross-enclave compartments). |
 
 End every reply with the mandatory 3-line StoryTeller footer:
 
