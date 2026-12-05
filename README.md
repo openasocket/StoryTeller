@@ -23,7 +23,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/version-v0.1.8%20%C2%B7%20AGPL--3.0-111827?style=flat-square&labelColor=1f2937" alt="Version v0.1.8 · AGPL-3.0-only"></a>
   <a href="INSTALL.md"><img src="https://img.shields.io/badge/harnesses-9%20supported-1d4ed8?style=flat-square&labelColor=111827" alt="9 harnesses supported"></a>
-  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-74%20passing-0f766e?style=flat-square&labelColor=111827" alt="74 tests passing"></a>
+  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-75%20passing-0f766e?style=flat-square&labelColor=111827" alt="75 tests passing"></a>
   <a href="AGENTS.md"><img src="https://img.shields.io/badge/gates-Differentiated%20%C2%B7%20Proof--Backed%20%C2%B7%20Attribution--Wired-b45309?style=flat-square&labelColor=111827" alt="Gates: Differentiated · Proof-Backed · Attribution-Wired"></a>
   <a href="CREW_PROTOCOL.md"><img src="https://img.shields.io/badge/memory-3--Tier%20%C2%B7%20Compartment%20Wall%20%C2%B7%20Anti--Poisoning-4338ca?style=flat-square&labelColor=111827" alt="3-Tier Memory · Compartment Wall · Anti-Poisoning"></a>
 </p>
@@ -219,7 +219,7 @@ Emits a structured JSON sync report without writing to disk—containing `versio
 npm test   # runs: node --test test/*.test.js
 ```
 
-**74 tests passing across 8 zero-dependency `node:test` suites:**
+**75 tests passing across 8 zero-dependency `node:test` suites:**
 - [`test/activation.test.js`](./test/activation.test.js) — Silent standby default, one-shot `/storyteller <prompt>`, session toggles, `/crew` lazy relevance-gated activation, `disable-model-invocation: true`
 - [`test/antigravity-mode.test.js`](./test/antigravity-mode.test.js) — Reversible `1x` skills ↔ `4x` agents round-trip, manifest `"agents"` stripping/restoration, symlink & oversized-file fail-closed guards
 - [`test/assets-xml.test.js`](./test/assets-xml.test.js) — Strict XML validation of all 18 `assets/*.svg` files, font-stack parity, XML escaping, safe target symlink guards

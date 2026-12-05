@@ -232,6 +232,7 @@ test('committed persona instructions and runtime files contain zero eager full-g
       'agents',
       'rules',
       'hooks',
+      'lib',
       'scripts',
       '.crew',
       '.claude-plugin',
@@ -244,6 +245,7 @@ test('committed persona instructions and runtime files contain zero eager full-g
     ],
     [
       'AGENTS.md',
+      'INSTALL.md',
       'README.md',
       'SPEC.md',
       'CREW_PROTOCOL.md',

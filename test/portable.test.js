@@ -1417,18 +1417,30 @@ test('Bug Class 7: trySafeAutoPull enforces main/origin/clean guards, autoPull d
     // Create real temp git repo to test non-main, detached HEAD, no origin, and dirty tree guards
     const repo = path.join(base, 'git-repo');
     fs.mkdirSync(repo, { recursive: true });
-    const git = (args) =>
-      spawnSync(gitBin, args, {
-        cwd: repo,
-        env: {
-          ...process.env,
-          GIT_AUTHOR_NAME: 'Test',
-          GIT_AUTHOR_EMAIL: 'test@example.com',
-          GIT_COMMITTER_NAME: 'Test',
-          GIT_COMMITTER_EMAIL: 'test@example.com',
-        },
-        encoding: 'utf8',
-      });
+    const git = (args) => {
+      const res = spawnSync(
+        gitBin,
+        ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args],
+        {
+          cwd: repo,
+          env: {
+            ...process.env,
+            GIT_CONFIG_NOSYSTEM: '1',
+            GIT_AUTHOR_NAME: 'Test',
+            GIT_AUTHOR_EMAIL: 'test@example.com',
+            GIT_COMMITTER_NAME: 'Test',
+            GIT_COMMITTER_EMAIL: 'test@example.com',
+          },
+          encoding: 'utf8',
+        }
+      );
+      assert.equal(
+        res.status,
+        0,
+        `ephemeral test git ${args.join(' ')} failed (status=${res.status}): ${res.stderr || ''}`
+      );
+      return res;
+    };
     git(['init', '-b', 'feature-x']);
     fs.writeFileSync(path.join(repo, 'a.txt'), 'v1\n', 'utf8');
     git(['add', 'a.txt']);
@@ -1550,4 +1562,49 @@ test('Bug Class 8: --mirror-skills prunes duplicate standalone skills by default
   const usage = installer.formatUsage();
   assert.ok(usage.includes('--pull'));
   assert.ok(usage.includes('--mirror-skills'));
+});
+
+test('all versioned manifests, installer fallbacks, README badge, and SPEC.md stay in lockstep with package.json', () => {
+  const pkgVersion = JSON.parse(readText('package.json')).version;
+  assert.match(pkgVersion, /^\d+\.\d+\.\d+$/);
+
+  const directVersionManifests = [
+    'plugin.json',
+    'crew-persona.json',
+    'gemini-extension.json',
+    '.claude-plugin/plugin.json',
+    '.codex-plugin/plugin.json',
+    '.cursor-plugin/plugin.json',
+    '.github/plugin/plugin.json',
+    'pi-extension/package.json',
+  ];
+  for (const rel of directVersionManifests) {
+    const parsed = JSON.parse(readText(rel));
+    assert.equal(parsed.version, pkgVersion, `${rel} version must match package.json (${pkgVersion})`);
+  }
+
+  const cursorMarketplace = JSON.parse(readText('.cursor-plugin/marketplace.json'));
+  assert.equal(
+    cursorMarketplace.metadata && cursorMarketplace.metadata.version,
+    pkgVersion,
+    `.cursor-plugin/marketplace.json metadata.version must match package.json (${pkgVersion})`
+  );
+
+  const installerSrc = readText('scripts/install-all.js');
+  assert.ok(
+    installerSrc.includes(`fallback = '${pkgVersion}'`),
+    `scripts/install-all.js assertSafeVersion default fallback must match package.json (${pkgVersion})`
+  );
+
+  const readme = readText('README.md');
+  assert.ok(
+    readme.includes(`version-v${pkgVersion}`),
+    `README.md version badge must reference v${pkgVersion}`
+  );
+
+  const spec = readText('SPEC.md');
+  assert.ok(
+    spec.includes(`\`v${pkgVersion}\``),
+    `SPEC.md must reference v${pkgVersion}`
+  );
 });

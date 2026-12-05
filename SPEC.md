@@ -117,7 +117,7 @@ StoryTeller/
 │   ├── codex-config.js                 # Hardened Codex legacy multi_agent -> agents.enabled migration via codex app-server JSON-RPC
 │   └── install-all.js                  # Hermetic RT-GATE-10 cross-platform 9-harness installer, registry publisher & cache pruner
 ├── assets/                             # Vendored Dual Adaptive SVGs, PNG icons/hero art (nate & nora, light & dark) & favicon.ico
-└── test/                               # 8 test suites (74 tests total, zero external dependencies)
+└── test/                               # 8 test suites (75 tests total, zero external dependencies)
     ├── activation.test.js              # Standalone silent-standby default, one-shot, /crew on|off, subagent gating & env opt-in tests
     ├── antigravity-mode.test.js        # Antigravity 1x skills vs 4x agents manifest stripping, agents.disabled toggle & symlink safety tests
     ├── assets-xml.test.js              # Vendored Dual Adaptive SVG/XML hygiene & structure tests
@@ -273,7 +273,7 @@ When active (`hooks/activation.js`), `hooks/guard.js` enforces the following non
 
 ## 9. Verification & Acceptance Criteria
 
-1. `npm test` (`node --test test/*.test.js`) passes 100% across all 8 test suites (74 tests total) with zero external dependencies, including all hostile guard regression vectors (`.ai-audit/manifest.json`, `.ai-audit/trace.json`, symlink/`ln -s` escapes, `apply_patch`, clean built-in & dynamic sibling stores, JSON `\u002f`-escaped local path in `.storyteller.json`, and Base64-encoded `ghp_...` PAT in `.storyteller.json`).
+1. `npm test` (`node --test test/*.test.js`) passes 100% across all 8 test suites (75 tests total) with zero external dependencies, including all hostile guard regression vectors (`.ai-audit/manifest.json`, `.ai-audit/trace.json`, symlink/`ln -s` escapes, `apply_patch`, clean built-in & dynamic sibling stores, JSON `\u002f`-escaped local path in `.storyteller.json`, and Base64-encoded `ghp_...` PAT in `.storyteller.json`).
 2. Standalone `hooks/session-start.js` emits `0` bytes in default standby; when activated on an empty workspace, output satisfies `Buffer.byteLength(stdout, 'utf8') / 4 <= 1100`.
 3. `AGENTS.md` and `skills/storyteller/SKILL.md` body after YAML frontmatter are byte-identical and `<= 110` lines.
 4. `node scripts/install-all.js --dry-run` exits `0` cleanly across all 9 harnesses without mutating disk.
