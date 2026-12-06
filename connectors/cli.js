@@ -29,8 +29,10 @@ const {
   scrubSecretsInString,
   truncateUtf8String,
 } = require('../engine/datasets');
+const { resolveLocalTarget } = require('../engine/cli-runner');
 const {
   DEFAULT_MAX_RESPONSE_BYTES,
+  MIN_FENCE_BYTES,
   listConnectorTemplates,
   validateConnectorConfig,
   checkConnectorEnvReadiness,
@@ -43,7 +45,12 @@ const MAX_DIFF_INPUT_BYTES = 2 * 1024 * 1024; // 2 MiB bounded local snapshot re
 const MAX_STDERR_BYTES = 1024;
 const CONTROL_CHAR_RE = /[\r\n\0]/;
 
+const PEM_PRIVATE_KEY_BLOCK_RE =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi;
+const ORPHAN_PEM_END_RE = /-----END [A-Z0-9 ]*PRIVATE KEY-----/gi;
+
 const EXTRA_CLI_SECRET_PATTERNS = Object.freeze([
+  /\bya29\.[A-Za-z0-9._-]{16,}\b/g,
   /\bph[xc]_[A-Za-z0-9_-]{20,}\b/g,
   /\bBearer\s+[A-Za-z0-9._~+/-]{16,}\b/gi,
   /\bBasic\s+[A-Za-z0-9+/=]{16,}\b/gi,
@@ -57,11 +64,32 @@ function createCliError(message, exitCode = 2) {
 
 function scrubCliText(raw) {
   let out = String(raw || '');
+  PEM_PRIVATE_KEY_BLOCK_RE.lastIndex = 0;
+  out = out.replace(PEM_PRIVATE_KEY_BLOCK_RE, '[REDACTED_SECRET]');
+  ORPHAN_PEM_END_RE.lastIndex = 0;
+  out = out.replace(ORPHAN_PEM_END_RE, '[REDACTED_SECRET]');
   for (const re of EXTRA_CLI_SECRET_PATTERNS) {
     re.lastIndex = 0;
     out = out.replace(re, '[REDACTED_SECRET]');
   }
   return scrubSecretsInString(out).text;
+}
+
+function scrubPayloadFields(payload) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const copy = JSON.parse(JSON.stringify(payload));
+  if (Array.isArray(copy.errors)) {
+    copy.errors = copy.errors.map((e) => scrubCliText(e));
+  }
+  if (Array.isArray(copy.warnings)) {
+    copy.warnings = copy.warnings.map((w) => scrubCliText(w));
+  }
+  for (const field of ['connectorId', 'configFile', 'oldFile', 'newFile', 'source', 'note']) {
+    if (typeof copy[field] === 'string') {
+      copy[field] = scrubCliText(copy[field]);
+    }
+  }
+  return copy;
 }
 
 function byteLengthJson(obj) {
@@ -200,11 +228,11 @@ function usageText() {
 }
 
 function compactGenericPayload(payload, maxBytes = MAX_OUTPUT_BYTES - 1) {
-  if (byteLengthJson(payload) <= maxBytes) {
-    return payload;
+  const copy = scrubPayloadFields(payload);
+  if (byteLengthJson(copy) <= maxBytes) {
+    return copy;
   }
 
-  const copy = JSON.parse(JSON.stringify(payload));
   if (Array.isArray(copy.errors)) {
     const totalErrors = copy.errors.length;
     copy.errors = copy.errors.map((e) => truncateUtf8String(scrubCliText(e), 200));
@@ -277,11 +305,12 @@ function buildStatusPayload(options = {}) {
 
 function buildValidatePayload(connectorId, options = {}) {
   const cwd = options.cwd || process.cwd();
+  const env = options.env || process.env;
   let configObj = {};
   let configFile = null;
 
   if (options.configPath) {
-    const resolvedConfig = path.resolve(cwd, options.configPath);
+    const resolvedConfig = resolveLocalTarget(options.configPath, cwd, { allowDir: false, env });
     const raw = readRegularFileBounded(resolvedConfig, MAX_CONFIG_FILE_BYTES, 'connector config');
     configObj = parseJsonPlainObject(raw, 'connector config');
     configFile = scrubCliText(path.basename(resolvedConfig));
@@ -289,7 +318,7 @@ function buildValidatePayload(connectorId, options = {}) {
 
   const result = validateConnectorConfig(connectorId, configObj, {
     cwd,
-    env: options.env || process.env,
+    env,
     enclave: options.enclave,
     templatesPath: options.templatesPath,
   });
@@ -302,8 +331,9 @@ function buildValidatePayload(connectorId, options = {}) {
 
 function buildDiffFilesPayload(oldPath, newPath, options = {}) {
   const cwd = options.cwd || process.cwd();
-  const resolvedOld = path.resolve(cwd, oldPath);
-  const resolvedNew = path.resolve(cwd, newPath);
+  const env = options.env || process.env;
+  const resolvedOld = resolveLocalTarget(oldPath, cwd, { allowDir: false, env });
+  const resolvedNew = resolveLocalTarget(newPath, cwd, { allowDir: false, env });
 
   const oldContent = readRegularFileBounded(resolvedOld, MAX_DIFF_INPUT_BYTES, 'old snapshot file');
   const newContent = readRegularFileBounded(resolvedNew, MAX_DIFF_INPUT_BYTES, 'new snapshot file');
@@ -312,6 +342,7 @@ function buildDiffFilesPayload(oldPath, newPath, options = {}) {
   const oldLabel = scrubCliText(path.basename(resolvedOld));
   const newLabel = scrubCliText(path.basename(resolvedNew));
   const maxJsonBytes = MAX_OUTPUT_BYTES - 1;
+  const minFence = Math.max(256, Number(MIN_FENCE_BYTES) || 256);
 
   // Iteratively size the fenced payload so the full JSON envelope + trailing newline
   // stays strictly <= 8192 bytes while preserving intact <untrusted_external_human_data> tags.
@@ -321,7 +352,7 @@ function buildDiffFilesPayload(oldPath, newPath, options = {}) {
   for (let attempt = 0; attempt < 12; attempt += 1) {
     const diff = diffCompetitorMessaging(oldContent, newContent, {
       source,
-      maxBytes: Math.max(128, fenceBudget),
+      maxBytes: Math.max(minFence, fenceBudget),
     });
     payload = {
       ok: true,
@@ -344,7 +375,7 @@ function buildDiffFilesPayload(oldPath, newPath, options = {}) {
     }
 
     const overflow = currentBytes - maxJsonBytes;
-    const nextBudget = Math.max(128, fenceBudget - Math.max(overflow, 256));
+    const nextBudget = Math.max(minFence, fenceBudget - Math.max(overflow, 256));
     if (nextBudget === fenceBudget) {
       break;
     }
@@ -474,6 +505,7 @@ function main(argv = process.argv.slice(2), options = {}) {
     } else if (opts.action === 'diff-files') {
       payload = buildDiffFilesPayload(opts.oldPath, opts.newPath, {
         cwd,
+        env,
         source: opts.source,
       });
     } else {

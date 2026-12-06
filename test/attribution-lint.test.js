@@ -422,6 +422,85 @@ test('enforces strict <= 8192-byte JSON stdout cap, scrubs secrets, and writes f
   assert.equal(fullJson.inventory.links.length, 160);
 });
 
+test('Phase 3.5 red-team regressions: ya29./multi-line PEM scrubbing, --out cwd containment, --ledger protected-store refusal, bounded human summary, and fail-closed exit 2', (t) => {
+  const { workDir, outsideDir } = makeTempWorkspace(t);
+  writeFileRel(workDir, '.storyteller.json', JSON.stringify(makeSampleLedger(), null, 2));
+  writeFileRel(workDir, '.crew.json', '{}');
+  writeFileRel(workDir, '.ai-audit/entry.json', '{}');
+
+  const syntheticYa29 = ['ya29.', 'a0AfH6SMBxSYNTHETIC_OAUTH_TOKEN_9876543210'].join('');
+  const multiLinePem = [
+    ['-----BEGIN ', 'RSA PRIVATE KEY-----'].join(''),
+    'MIIE_SYNTHETIC_ATTR_KEY_BODY_LINE_12345',
+    ['-----END ', 'RSA PRIVATE KEY-----'].join(''),
+  ].join('\n');
+
+  const target = writeFileRel(
+    workDir,
+    'secrets-surface.md',
+    `# Launch\n[Bad](/docs?utm_source=${syntheticYa29})\n\n${multiLinePem}\n`
+  );
+
+  // M2: ya29. and multi-line PEM scrubbed from compact JSON and --out full report
+  const outRes = runAttributionCli(['--target', target, '--out', '.local/scrubbed.json', '--json'], {
+    cwd: workDir,
+  });
+  assert.equal(outRes.status, 0, `stderr=${outRes.stderr}`);
+  assert.equal(outRes.stdout.includes(syntheticYa29), false);
+  assert.equal(outRes.stdout.includes('MIIE_SYNTHETIC_ATTR_KEY_BODY_LINE_12345'), false);
+  const fullRaw = fs.readFileSync(path.join(workDir, '.local', 'scrubbed.json'), 'utf8');
+  assert.equal(fullRaw.includes(syntheticYa29), false);
+  assert.equal(fullRaw.includes('MIIE_SYNTHETIC_ATTR_KEY_BODY_LINE_12345'), false);
+
+  // L2: --out outside cwd fails closed with exit 2
+  const outsideOut = path.join(outsideDir, 'escape.json');
+  const outEscape = runAttributionCli(['--target', target, '--out', outsideOut, '--json'], {
+    cwd: workDir,
+  });
+  assert.equal(outEscape.status, 2, `outside --out must exit 2, got ${outEscape.status}`);
+  assert.equal(fs.existsSync(outsideOut), false);
+
+  // L2: protected non-ledger stores & $CREW_CONFIG_DIR refused for --ledger with exit 2
+  for (const badLedger of ['.crew.json', '.ai-audit/entry.json']) {
+    const res = runAttributionCli(['--target', target, '--ledger', badLedger, '--json'], {
+      cwd: workDir,
+    });
+    assert.equal(res.status, 2, `protected --ledger ${badLedger} must exit 2, got ${res.status}`);
+  }
+  const crewDirInsideWork = path.join(workDir, 'custom-crew-dir');
+  writeFileRel(workDir, 'custom-crew-dir/ledger.json', JSON.stringify(makeSampleLedger()));
+  const crewDirRes = runAttributionCli(
+    ['--target', target, '--ledger', 'custom-crew-dir/ledger.json', '--json'],
+    { cwd: workDir, env: { ...process.env, CREW_CONFIG_DIR: crewDirInsideWork } }
+  );
+  assert.equal(crewDirRes.status, 2, `$CREW_CONFIG_DIR --ledger must exit 2, got ${crewDirRes.status}`);
+  assert.match(crewDirRes.stderr, /CREW_CONFIG_DIR/i);
+
+  // L2: oversized file (> MAX_TARGET_BYTES) fails closed with exit 2 (not 1)
+  const oversized = writeFileRel(workDir, 'huge.md', 'a'.repeat(attributionLint.MAX_TARGET_BYTES + 64));
+  const oversizedRes = runAttributionCli(['--target', oversized, '--json'], { cwd: workDir });
+  assert.equal(oversizedRes.status, 2, `oversized target must exit 2, got ${oversizedRes.status}`);
+
+  // L3: formatHumanSummary enforces <= 8191 bytes
+  const bigSummary = attributionLint.formatHumanSummary({
+    target: 'x'.repeat(12000),
+    format: 'markdown',
+    summary: {
+      totalLinks: 1,
+      internalLinks: 1,
+      externalLinks: 0,
+      passed: true,
+      internalUtmPollutionCount: 0,
+      utmErrorCount: 0,
+      utmWarningCount: 0,
+      ctaEventErrorCount: 0,
+    },
+    campaign: { id: 'CMP-01', expectedUtmCampaign: 'c', expectedPrimaryEvent: 'e' },
+    fullReportPath: null,
+  });
+  assert.ok(Buffer.byteLength(bigSummary, 'utf8') < MAX_COMPACT_BYTES);
+});
+
 test('static invariant: engine/attribution-lint.js performs zero network calls and zero child_process spawns', () => {
   const src = fs.readFileSync(ATTRIBUTION_CLI_PATH, 'utf8');
   assert.doesNotMatch(src, /\brequire\(\s*['"](?:node:)?(?:http|https|http2|dgram|tls|child_process)['"]\s*\)/);

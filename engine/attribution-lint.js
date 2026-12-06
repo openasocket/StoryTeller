@@ -34,6 +34,7 @@ const {
   readRegularFileBounded,
   parseJsonPlainObject,
   writeAtomicNoFollow,
+  resolveCrewConfigDir,
 } = require('../lib/fs-safe');
 const {
   MAX_DATASET_OUTPUT_BYTES,
@@ -51,7 +52,11 @@ const {
   resolveOutputFile,
 } = require('./cli-runner');
 const { findSecret } = require('../hooks/guard');
-const { STORYTELLER_FILE } = require('../hooks/ledger');
+const {
+  STORYTELLER_FILE,
+  RAINMAKER_INBOX_FILE,
+  CREW_PEER_FILES,
+} = require('../hooks/ledger');
 
 const MAX_OUTPUT_BYTES = MAX_DATASET_OUTPUT_BYTES; // 8192
 const MAX_TARGET_BYTES = 2 * 1024 * 1024; // 2 MiB
@@ -68,7 +73,18 @@ const UTM_KEY_LOOSE_RE = /^\s*utm(?:_|\s+[a-z])/i;
 const SENSITIVE_QUERY_KEY_RE =
   /^(?:api[_-]?key|apikey|token|access[_-]?token|auth[_-]?token|id[_-]?token|secret|client[_-]?secret|password|passwd|pwd|private[_-]?key|session[_-]?id|sig|signature)$/i;
 
+const PROTECTED_NON_LEDGER_BASENAMES = new Set(
+  [RAINMAKER_INBOX_FILE, '.crew.json', ...Object.values(CREW_PEER_FILES)]
+    .map((f) => String(f).toLowerCase())
+    .filter((f) => f !== STORYTELLER_FILE.toLowerCase())
+);
+
+const PEM_PRIVATE_KEY_BLOCK_RE =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi;
+const ORPHAN_PEM_END_RE = /-----END [A-Z0-9 ]*PRIVATE KEY-----/gi;
+
 const EXTRA_SECRET_PATTERNS = Object.freeze([
+  /\bya29\.[A-Za-z0-9._-]{16,}\b/g,
   /\bph[xc]_[A-Za-z0-9_-]{20,}\b/g,
   /\bBearer\s+[A-Za-z0-9._~+/-]{16,}\b/gi,
   /\bBasic\s+[A-Za-z0-9+/=]{16,}\b/gi,
@@ -93,6 +109,16 @@ function createLintError(message, exitCode = 2, code = 'ATTRIBUTION_LINT_ERROR')
 function scrubExtraSecrets(raw) {
   let out = String(raw || '');
   let extraRedactions = 0;
+  PEM_PRIVATE_KEY_BLOCK_RE.lastIndex = 0;
+  out = out.replace(PEM_PRIVATE_KEY_BLOCK_RE, () => {
+    extraRedactions += 1;
+    return '[REDACTED_SECRET]';
+  });
+  ORPHAN_PEM_END_RE.lastIndex = 0;
+  out = out.replace(ORPHAN_PEM_END_RE, () => {
+    extraRedactions += 1;
+    return '[REDACTED_SECRET]';
+  });
   for (const re of EXTRA_SECRET_PATTERNS) {
     re.lastIndex = 0;
     out = out.replace(re, () => {
@@ -206,11 +232,42 @@ function displayRelativePath(absPath, cwd = process.cwd()) {
   return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : path.basename(absPath);
 }
 
+function assertSafeExplicitLedgerPath(resolvedPath, env = process.env) {
+  const norm = String(resolvedPath || '').replace(/\\/g, '/');
+  const segments = norm.split('/').filter(Boolean).map((s) => s.toLowerCase());
+  const base = path.basename(resolvedPath).toLowerCase();
+  if (
+    PROTECTED_NON_LEDGER_BASENAMES.has(base) ||
+    segments.includes('.ai-audit') ||
+    segments.includes('.crew') ||
+    segments.includes('.git')
+  ) {
+    throw createLintError(
+      `Refusing protected non-ledger path for --ledger (${path.basename(resolvedPath)})`,
+      2,
+      'PROTECTED_PATH'
+    );
+  }
+  try {
+    const crewConfigDir = path.resolve(resolveCrewConfigDir(env || process.env));
+    const relCrew = path.relative(crewConfigDir, path.resolve(resolvedPath));
+    if (relCrew === '' || (!relCrew.startsWith('..') && !path.isAbsolute(relCrew))) {
+      throw createLintError(
+        'Refusing --ledger inside protected $CREW_CONFIG_DIR',
+        2,
+        'PROTECTED_PATH'
+      );
+    }
+  } catch (err) {
+    if (err && err.code === 'PROTECTED_PATH') throw err;
+  }
+}
+
 /**
  * Safely load `.storyteller.json` (read-only) with fail-closed symlink, containment,
  * size-bound, and JSON plain-object validation.
  */
-function readLedgerSafely(cwd, explicitLedgerPath = null) {
+function readLedgerSafely(cwd, explicitLedgerPath = null, env = process.env) {
   const baseDir = path.resolve(cwd || process.cwd());
   let ledgerPath;
 
@@ -228,6 +285,7 @@ function readLedgerSafely(cwd, explicitLedgerPath = null) {
         'PATH_TRAVERSAL'
       );
     }
+    assertSafeExplicitLedgerPath(resolved, env);
     ledgerPath = resolved;
   } else {
     ledgerPath = path.join(baseDir, STORYTELLER_FILE);
@@ -1037,7 +1095,7 @@ function auditAttribution(input = {}) {
       ledger: input.ledger,
     };
   } else {
-    ledgerInfo = readLedgerSafely(cwd, input.ledgerPath || null);
+    ledgerInfo = readLedgerSafely(cwd, input.ledgerPath || null, input.env || process.env);
   }
 
   const campaign = resolveCampaignContext(ledgerInfo.ledger, {
@@ -1583,6 +1641,14 @@ function auditAttributionFile(targetPath, options = {}) {
     let destResolved;
     if (options.out) {
       destResolved = resolveOutputFile(options.out, cwd, env);
+      const relOut = path.relative(cwd, destResolved);
+      if (!relOut || relOut.startsWith('..') || path.isAbsolute(relOut)) {
+        throw createLintError(
+          `Invalid --out path: resolved destination escapes working directory (${options.out})`,
+          2,
+          'PATH_TRAVERSAL'
+        );
+      }
     } else {
       const ts = new Date().toISOString().replace(/[:.]/g, '-');
       const suffix = crypto.randomBytes(3).toString('hex');
@@ -1725,7 +1791,7 @@ function formatHumanSummary(report) {
   if (report.fullReportPath) {
     lines.push(`Full inventory written to: ${report.fullReportPath}`);
   }
-  return scrubExtraSecrets(lines.join('\n')).text;
+  return truncateUtf8String(scrubExtraSecrets(lines.join('\n')).text, MAX_OUTPUT_BYTES - 1);
 }
 
 function main(argv = process.argv.slice(2), options = {}) {
@@ -1760,7 +1826,7 @@ function main(argv = process.argv.slice(2), options = {}) {
     }
     return 0;
   } catch (err) {
-    const code = err && Number.isInteger(err.exitCode) ? err.exitCode : 1;
+    const code = err && Number.isInteger(err.exitCode) ? err.exitCode : 2;
     const rawMsg = scrubExtraSecrets(err && err.message ? err.message : String(err)).text;
     const msg = truncateUtf8String(rawMsg, MAX_STDERR_BYTES);
     process.stderr.write(`[storyteller-attribution-lint] ${msg}\n`);

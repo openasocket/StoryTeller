@@ -331,7 +331,13 @@ function readLedgerEnclave(cwd) {
       try {
         const raw = readRegularFileBounded(ledgerPath, MAX_LEDGER_BYTES, STORYTELLER_FILE, current);
         const parsed = parseJsonPlainObject(raw, STORYTELLER_FILE);
-        if (typeof parsed.enclave === 'string' && parsed.enclave.trim()) {
+        if (parsed.enclave !== undefined && parsed.enclave !== null) {
+          if (typeof parsed.enclave !== 'string' || !parsed.enclave.trim()) {
+            throw createRunnerError(
+              `Fail-closed enclave check: ${STORYTELLER_FILE} "enclave" must be a non-empty string`,
+              { exitCode: 2, code: 'ENCLAVE_LEDGER_INVALID' }
+            );
+          }
           return parsed.enclave.trim().toLowerCase();
         }
         return null;

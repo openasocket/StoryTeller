@@ -33,16 +33,16 @@ const TEMPLATES_PATH = path.join(__dirname, 'templates.json');
 const MAX_TEMPLATES_FILE_BYTES = 256 * 1024;
 const DEFAULT_MAX_RESPONSE_BYTES = 8192;
 const HARD_MAX_RESPONSE_BYTES = 16384;
-const MIN_FENCE_BYTES = 128;
+const MIN_FENCE_BYTES = 256;
 const UNTRUSTED_TAG_NAME = 'untrusted_external_human_data';
 
 const SAFE_CONNECTOR_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const SAFE_ENV_VAR_NAME_RE = /^[A-Z][A-Z0-9_]{1,127}$/;
 const ENV_VAR_REF_RE = /^\$\{?[A-Z][A-Z0-9_]{1,127}\}?$/;
-const SENSITIVE_ENV_KEY_RE = /(?:KEY|TOKEN|SECRET|PASS|PWD|AUTH|CRED|JSON|COOKIE|CERT)$/i;
+const SENSITIVE_ENV_KEY_RE = /(?:KEY|TOKEN|SECRET|PASS|PWD|AUTH|CRED|JSON|COOKIE|CERT)/i;
 const CONTROL_CHAR_RE = /[\r\n\0]/;
 const WAYBACK_TIMESTAMP_RE = /^\d{4,14}$/;
-const WAYBACK_COLLAPSE_RE = /^[a-zA-Z0-9_]+(?::\d{1,2})?$/;
+const WAYBACK_COLLAPSE_RE = /^(?:timestamp|urlkey|original|mimetype|statuscode|digest|length)(?::\d{1,2})?$/;
 const WAYBACK_FILTER_RE = /^!?[a-zA-Z0-9_]+:[a-zA-Z0-9._/+*-]{1,64}$/;
 const WAYBACK_MATCH_TYPES = Object.freeze(new Set(['exact', 'prefix', 'host', 'domain']));
 
@@ -87,7 +87,12 @@ const MUTATING_TOOL_TOKEN_RE =
 const MUTATING_SQL_RE =
   /\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|REPLACE|ATTACH|DETACH|GRANT|REVOKE|MERGE|CALL)\b/i;
 
+const PEM_PRIVATE_KEY_BLOCK_RE =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi;
+const ORPHAN_PEM_END_RE = /-----END [A-Z0-9 ]*PRIVATE KEY-----/gi;
+
 const EXTRA_CONNECTOR_SECRET_PATTERNS = Object.freeze([
+  ['Google OAuth access token', /\bya29\.[A-Za-z0-9._-]{16,}\b/g],
   ['PostHog API key', /\bph[xc]_[A-Za-z0-9_-]{20,}\b/g],
   ['Bearer authorization token', /\bBearer\s+[A-Za-z0-9._~+/-]{16,}\b/gi],
   ['Basic authorization credentials', /\bBasic\s+[A-Za-z0-9+/=]{16,}\b/gi],
@@ -245,8 +250,35 @@ function scrubConnectorSecretsInLine(line) {
 }
 
 function scrubConnectorSecrets(text) {
-  const lines = String(text || '').split('\n');
+  let working = String(text || '');
   let redactedCount = 0;
+
+  // 1. Redact full multi-line PEM private key blocks BEFORE splitting on newlines
+  PEM_PRIVATE_KEY_BLOCK_RE.lastIndex = 0;
+  working = working.replace(PEM_PRIVATE_KEY_BLOCK_RE, () => {
+    redactedCount += 1;
+    return '[REDACTED_SECRET]';
+  });
+  ORPHAN_PEM_END_RE.lastIndex = 0;
+  working = working.replace(ORPHAN_PEM_END_RE, () => {
+    redactedCount += 1;
+    return '[REDACTED_SECRET]';
+  });
+
+  // 2. Redact connector-specific and base patterns across the whole string
+  for (const [, re] of EXTRA_CONNECTOR_SECRET_PATTERNS) {
+    re.lastIndex = 0;
+    working = working.replace(re, () => {
+      redactedCount += 1;
+      return '[REDACTED_SECRET]';
+    });
+  }
+  const wholeBase = scrubSecretsInString(working);
+  working = wholeBase.text;
+  redactedCount += wholeBase.redactedCount;
+
+  // 3. Defense-in-depth line-by-line pass using guard.js findSecret
+  const lines = working.split('\n');
   const scrubbedLines = lines.map((line) => {
     const res = scrubConnectorSecretsInLine(line);
     redactedCount += res.redactedCount;
@@ -260,12 +292,29 @@ function scrubConnectorSecrets(text) {
   return { text: joined, redactedCount };
 }
 
-function sanitizeSourceId(sourceId) {
-  const cleaned = stripInvisibleChars(String(sourceId || ''))
+function sanitizeSourceId(sourceId, maxLen = 64) {
+  const raw = stripInvisibleChars(String(sourceId || ''));
+  if (!raw.trim()) {
+    return 'external';
+  }
+  if (detectConnectorSecret(raw)) {
+    return 'redacted-source';
+  }
+  const scrubbed = scrubConnectorSecrets(raw);
+  if (scrubbed.redactedCount > 0) {
+    return 'redacted-source';
+  }
+  const cleaned = scrubbed.text
     .replace(/[^a-zA-Z0-9._:/-]/g, '_')
     .replace(/^_+|_+$/g, '')
-    .slice(0, 64);
-  return cleaned || 'external';
+    .slice(0, Math.max(8, Math.min(64, maxLen)));
+  if (!cleaned) {
+    return 'external';
+  }
+  if (detectConnectorSecret(cleaned)) {
+    return 'redacted-source';
+  }
+  return cleaned;
 }
 
 function neutralizeTagsAndWireEnvelopes(text) {
@@ -289,7 +338,6 @@ function neutralizeTagsAndWireEnvelopes(text) {
  * Returns `{ fenced, bytes, maxBytes, truncated, redactedSecrets, source }`.
  */
 function fenceExternalPayloadWithMeta(sourceId, rawText, options = {}) {
-  const safeSource = sanitizeSourceId(sourceId);
   const requestedMax =
     options && options.maxBytes !== undefined ? Number(options.maxBytes) : DEFAULT_MAX_RESPONSE_BYTES;
   const normalizedMax =
@@ -297,6 +345,12 @@ function fenceExternalPayloadWithMeta(sourceId, rawText, options = {}) {
       ? Math.floor(requestedMax)
       : DEFAULT_MAX_RESPONSE_BYTES;
   const effectiveMaxBytes = Math.min(Math.max(MIN_FENCE_BYTES, normalizedMax), HARD_MAX_RESPONSE_BYTES);
+  const emptyWrapperOverhead = Buffer.byteLength(
+    `<${UNTRUSTED_TAG_NAME} source="">\n\n</${UNTRUSTED_TAG_NAME}>`,
+    'utf8'
+  );
+  const maxSourceLen = Math.max(8, Math.min(64, effectiveMaxBytes - emptyWrapperOverhead - 16));
+  const safeSource = sanitizeSourceId(sourceId, maxSourceLen);
 
   let rawStr;
   if (rawText === null || rawText === undefined) {
@@ -389,6 +443,7 @@ function isBlockedIpv4(octets) {
   if (a === 172 && b >= 16 && b <= 31) return '172.16.0.0/12 (RFC1918 private)';
   if (a === 192 && b === 0 && c === 0) return '192.0.0.0/24 (IETF reserved)';
   if (a === 192 && b === 0 && c === 2) return '192.0.2.0/24 (TEST-NET-1)';
+  if (a === 192 && b === 88 && c === 99) return '192.88.99.0/24 (6to4 relay anycast)';
   if (a === 192 && b === 168) return '192.168.0.0/16 (RFC1918 private)';
   if (a === 198 && (b === 18 || b === 19)) return '198.18.0.0/15 (benchmarking)';
   if (a === 198 && b === 51 && c === 100) return '198.51.100.0/24 (TEST-NET-2)';
@@ -442,14 +497,31 @@ function isBlockedIpv6(rawIp) {
     const v4Reason = isBlockedIpv4(octets);
     if (v4Reason) return `IPv4-mapped ${v4Reason}`;
   }
+  // IPv4-translated ::ffff:0:0:0/96 (RFC 2765 / SIIT)
+  if (h.slice(0, 4).every((x) => x === 0) && h[4] === 0xffff && h[5] === 0) {
+    return '::ffff:0:0:0/96 (IPv4-translated)';
+  }
   // NAT64 well-known prefix 64:ff9b::/96
   if (h[0] === 0x0064 && h[1] === 0xff9b && h.slice(2, 6).every((x) => x === 0)) {
     const octets = [(h[6] >> 8) & 0xff, h[6] & 0xff, (h[7] >> 8) & 0xff, h[7] & 0xff];
     const v4Reason = isBlockedIpv4(octets);
     if (v4Reason) return `NAT64 ${v4Reason}`;
   }
+  // NAT64 local-use prefix 64:ff9b:1::/48 (RFC 8215)
+  if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0x0001) {
+    return '64:ff9b:1::/48 (NAT64 local-use)';
+  }
+  // 6to4 tunneling prefix 2002::/16 (RFC 3056)
+  if (h[0] === 0x2002) return '2002::/16 (6to4 tunneling)';
+  // Teredo tunneling prefix 2001:0000::/32 (RFC 4380)
+  if (h[0] === 0x2001 && h[1] === 0x0000) return '2001::/32 (Teredo tunneling)';
+  // IETF special-purpose benchmarking & ORCHID ranges
+  if (h[0] === 0x2001 && h[1] === 0x0002 && h[2] === 0x0000) return '2001:2::/48 (benchmarking)';
+  if (h[0] === 0x2001 && (h[1] & 0xfff0) === 0x0010) return '2001:10::/28 (ORCHID)';
+  if (h[0] === 0x2001 && (h[1] & 0xfff0) === 0x0020) return '2001:20::/28 (ORCHIDv2)';
   if ((h[0] & 0xfe00) === 0xfc00) return 'fc00::/7 (unique local / private)';
   if ((h[0] & 0xffc0) === 0xfe80) return 'fe80::/10 (link-local)';
+  if ((h[0] & 0xffc0) === 0xfec0) return 'fec0::/10 (deprecated site-local)';
   if ((h[0] & 0xff00) === 0xff00) return 'ff00::/8 (multicast)';
   if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return '100::/64 (discard)';
   if (h[0] === 0x2001 && h[1] === 0x0db8) return '2001:db8::/32 (documentation)';
@@ -486,9 +558,11 @@ function validatePublicHttpUrl(rawUrl, label = 'targetUrl') {
     });
   }
 
+  const safeDisplay = (val) => scrubConnectorSecrets(String(val || '')).text.slice(0, 80);
+
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw createConnectorError(
-      `Invalid ${label}: protocol "${parsed.protocol}" blocked (only public http: and https: allowed)`,
+      `Invalid ${label}: protocol "${safeDisplay(parsed.protocol)}" blocked (only public http: and https: allowed)`,
       { code: 'SSRF_BLOCKED', exitCode: 2 }
     );
   }
@@ -523,7 +597,7 @@ function validatePublicHttpUrl(rawUrl, label = 'targetUrl') {
   }
 
   if (BLOCKED_HOSTNAMES.has(host) || BLOCKED_HOST_SUFFIXES.some((s) => host.endsWith(s))) {
-    throw createConnectorError(`SSRF blocked for ${label}: internal or local hostname "${host}"`, {
+    throw createConnectorError(`SSRF blocked for ${label}: internal or local hostname "${safeDisplay(host)}"`, {
       code: 'SSRF_BLOCKED',
       exitCode: 2,
     });
@@ -554,7 +628,7 @@ function validatePublicHttpUrl(rawUrl, label = 'targetUrl') {
 
   // Reject single-label non-public hostnames (e.g. `intranet`, `db`, `redis`)
   if (!host.includes('.')) {
-    throw createConnectorError(`SSRF blocked for ${label}: single-label internal hostname "${host}"`, {
+    throw createConnectorError(`SSRF blocked for ${label}: single-label internal hostname "${safeDisplay(host)}"`, {
       code: 'SSRF_BLOCKED',
       exitCode: 2,
     });
@@ -562,7 +636,7 @@ function validatePublicHttpUrl(rawUrl, label = 'targetUrl') {
 
   const tld = host.slice(host.lastIndexOf('.') + 1);
   if (!/^[a-z0-9-]{2,63}$/.test(tld) || /^\d+$/.test(tld)) {
-    throw createConnectorError(`SSRF blocked for ${label}: invalid public domain TLD "${tld}"`, {
+    throw createConnectorError(`SSRF blocked for ${label}: invalid public domain TLD "${safeDisplay(tld)}"`, {
       code: 'SSRF_BLOCKED',
       exitCode: 2,
     });
@@ -580,17 +654,27 @@ function normalizeEndpointPathPattern(templatePath) {
 function endpointMatchesTemplate(template, method, reqPath, tool) {
   const upperMethod = String(method || '').trim().toUpperCase();
   const endpoints = Array.isArray(template.readOnlyEndpoints) ? template.readOnlyEndpoints : [];
+  const hasTool = typeof tool === 'string' && tool.trim().length > 0;
+  const cleanTool = hasTool ? tool.trim() : null;
+  const hasPath = typeof reqPath === 'string' && reqPath.trim().length > 0;
+  let cleanReqPath = null;
+  if (hasPath) {
+    cleanReqPath = reqPath.trim().split(/[?#]/)[0];
+    if (cleanReqPath.split('/').includes('..') || cleanReqPath.includes('\\')) {
+      return false;
+    }
+  }
+  if (!hasTool && !hasPath) return false;
+
   return endpoints.some((ep) => {
     if (!ep || ep.readOnlyQuery !== true) return false;
     if (String(ep.method || '').toUpperCase() !== upperMethod) return false;
-    if (tool && ep.tool === tool) return true;
-    if (reqPath) {
-      const cleanReqPath = String(reqPath).trim().split('?')[0];
-      if (cleanReqPath === ep.path) return true;
-      const pattern = new RegExp(`^${normalizeEndpointPathPattern(ep.path)}$`);
-      if (pattern.test(cleanReqPath)) return true;
-    }
-    return false;
+    const toolOk = !hasTool || ep.tool === cleanTool;
+    if (!toolOk) return false;
+    if (!hasPath) return true;
+    if (cleanReqPath === ep.path) return true;
+    const pattern = new RegExp(`^${normalizeEndpointPathPattern(ep.path)}$`);
+    return pattern.test(cleanReqPath);
   });
 }
 
@@ -733,14 +817,17 @@ function validateConnectorConfig(id, config = {}, options = {}) {
     }
 
     for (const [k, v] of Object.entries(node)) {
-      const childPath = keyPath ? `${keyPath}.${k}` : k;
+      const keySecret = detectConnectorSecret(k);
+      const safeKey = keySecret
+        ? '[REDACTED_SECRET]'
+        : scrubConnectorSecrets(k).text.slice(0, 80);
+      const childPath = keyPath ? `${keyPath}.${safeKey}` : safeKey;
       const normKey = normalizeCredentialKey(k);
       if (FORBIDDEN_CREDENTIAL_KEYS.has(normKey)) {
         errors.push(
-          `INV-16 violation: raw credential field "${k}" is forbidden at "${childPath}"; reference environment variable names only`
+          `INV-16 violation: raw credential field "${safeKey}" is forbidden at "${childPath}"; reference environment variable names only`
         );
       }
-      const keySecret = detectConnectorSecret(k);
       if (keySecret) {
         errors.push(`INV-16 secret violation in config key at "${childPath}": embedded ${keySecret} rejected`);
       }
@@ -761,28 +848,32 @@ function validateConnectorConfig(id, config = {}, options = {}) {
     errors.push('Invalid connector config: unable to serialize config to JSON');
   }
 
-  // Validate `config.env` map references env var placeholders ONLY for sensitive keys
-  if (cfg.env !== undefined) {
-    if (!cfg.env || typeof cfg.env !== 'object' || Array.isArray(cfg.env)) {
-      errors.push('Invalid config.env: expected plain object mapping env var names to ${ENV_VAR} references');
-    } else {
-      for (const [envKey, envVal] of Object.entries(cfg.env)) {
-        if (!SAFE_ENV_VAR_NAME_RE.test(envKey)) {
-          errors.push(`Invalid env var name in config.env: "${scrubConnectorSecrets(envKey).text}"`);
-          continue;
-        }
-        if (typeof envVal !== 'string') {
-          errors.push(`Invalid config.env.${envKey}: expected string reference`);
-          continue;
-        }
+  // Validate `env` map references env var placeholders ONLY (INV-16 strict zero-literal)
+  function validateEnvMap(envObj, label) {
+    if (!envObj || typeof envObj !== 'object' || Array.isArray(envObj)) {
+      errors.push(`Invalid ${label}: expected plain object mapping env var names to \${ENV_VAR} references`);
+      return;
+    }
+    for (const [envKey, envVal] of Object.entries(envObj)) {
+      if (!SAFE_ENV_VAR_NAME_RE.test(envKey)) {
+        errors.push(`Invalid env var name in ${label}: "${scrubConnectorSecrets(envKey).text.slice(0, 80)}"`);
+        continue;
+      }
+      if (typeof envVal !== 'string') {
+        errors.push(`Invalid ${label}.${envKey}: expected string \${ENV_VAR} reference`);
+        continue;
+      }
+      if (!ENV_VAR_REF_RE.test(envVal.trim())) {
         const isSensitiveKey = knownSensitiveEnvVars.has(envKey) || SENSITIVE_ENV_KEY_RE.test(envKey);
-        if (isSensitiveKey && !ENV_VAR_REF_RE.test(envVal.trim())) {
-          errors.push(
-            `INV-16 violation at config.env.${envKey}: raw literal value rejected; use "\${${envKey}}" env-var reference only`
-          );
-        }
+        errors.push(
+          `INV-16 violation at ${label}.${envKey}: raw literal${isSensitiveKey ? ' secret/credential' : ''} value rejected; use "\${${envKey}}" env-var reference only`
+        );
       }
     }
+  }
+
+  if (cfg.env !== undefined) {
+    validateEnvMap(cfg.env, 'config.env');
   }
 
   // Validate env-var name lists if present in config
@@ -884,25 +975,100 @@ function validateConnectorConfig(id, config = {}, options = {}) {
       }
     }
   }
-  for (const field of ['endpoints', 'requests']) {
+  for (const field of ['endpoints', 'requests', 'readOnlyEndpoints']) {
     if (cfg[field] !== undefined) {
       if (!Array.isArray(cfg[field])) {
         errors.push(`Invalid config.${field}: expected array of endpoint descriptors`);
       } else {
         cfg[field].forEach((ep, idx) => {
+          const itemLabel = `config.${field}[${idx}]`;
           if (!ep || typeof ep !== 'object' || Array.isArray(ep)) {
-            errors.push(`Invalid config.${field}[${idx}]: expected object`);
+            errors.push(`Invalid ${itemLabel}: expected object`);
             return;
           }
-          if (ep.method !== undefined) {
-            checkMethodEntry(ep.method, `config.${field}[${idx}]`, ep.path || ep.url || null, ep.tool || null);
+          if (ep.readOnly === false) {
+            errors.push(`Cannot disable readOnly mode at ${itemLabel}`);
+          }
+          if (ep.enclaveAllowed === true && template.enclaveAllowed === false) {
+            errors.push(`Cannot override enclaveAllowed=false at ${itemLabel}`);
+          }
+          if (ep.readOnlyQuery === false || (field === 'readOnlyEndpoints' && ep.readOnlyQuery !== true)) {
+            errors.push(`Endpoint at ${itemLabel} must declare readOnlyQuery=true`);
+          }
+          const epMethod = ep.method !== undefined ? ep.method : ep.httpMethod;
+          if (epMethod !== undefined) {
+            checkMethodEntry(epMethod, itemLabel, ep.path || ep.endpoint || null, ep.tool || null);
           }
           if (ep.tool !== undefined && !allowlistSet.has(String(ep.tool).trim())) {
             errors.push(
-              `Tool "${scrubConnectorSecrets(String(ep.tool)).text}" at config.${field}[${idx}] is not in readOnlyToolsAllowlist`
+              `Tool "${scrubConnectorSecrets(String(ep.tool)).text}" at ${itemLabel} is not in readOnlyToolsAllowlist`
             );
           }
+          for (const queryField of ['query', 'hogql', 'sql']) {
+            if (typeof ep[queryField] === 'string' && MUTATING_SQL_RE.test(ep[queryField])) {
+              errors.push(
+                `Mutating query keyword rejected at ${itemLabel}.${queryField} (strictly read-only queries allowed)`
+              );
+            }
+          }
+          for (const urlField of ['host', 'baseUrl', 'url', 'siteUrl']) {
+            if (ep[urlField] !== undefined) {
+              const val = String(ep[urlField]).trim();
+              if (!ENV_VAR_REF_RE.test(val)) {
+                try {
+                  validatePublicHttpUrl(val, `${itemLabel}.${urlField}`);
+                } catch (err) {
+                  errors.push(scrubConnectorSecrets(err.message).text);
+                }
+              }
+            }
+          }
         });
+      }
+    }
+  }
+
+  // Validate nested `mcpServerTemplate` overrides if provided
+  if (cfg.mcpServerTemplate !== undefined) {
+    const tplCfg = cfg.mcpServerTemplate;
+    if (!tplCfg || typeof tplCfg !== 'object' || Array.isArray(tplCfg)) {
+      errors.push('Invalid config.mcpServerTemplate: expected plain object');
+    } else {
+      if (tplCfg.readOnly === false) {
+        errors.push(`Cannot disable readOnly mode in config.mcpServerTemplate on connector "${template.id}"`);
+      }
+      if (tplCfg.enclaveAllowed === true && template.enclaveAllowed === false) {
+        errors.push(`Cannot override enclaveAllowed=false in config.mcpServerTemplate on connector "${template.id}"`);
+      }
+      if (tplCfg.accessMode !== undefined && String(tplCfg.accessMode).trim().toLowerCase() !== 'read-only') {
+        errors.push(`config.mcpServerTemplate only permits accessMode="read-only" on connector "${template.id}"`);
+      }
+      if (tplCfg.maxResponseBytes !== undefined) {
+        if (
+          !Number.isInteger(tplCfg.maxResponseBytes) ||
+          tplCfg.maxResponseBytes <= 0 ||
+          tplCfg.maxResponseBytes > HARD_MAX_RESPONSE_BYTES
+        ) {
+          errors.push(
+            `Invalid config.mcpServerTemplate.maxResponseBytes: must be an integer between 1 and ${HARD_MAX_RESPONSE_BYTES}`
+          );
+        }
+      }
+      if (tplCfg.env !== undefined) {
+        validateEnvMap(tplCfg.env, 'config.mcpServerTemplate.env');
+      }
+      if (tplCfg.envVars !== undefined) {
+        if (!Array.isArray(tplCfg.envVars)) {
+          errors.push('Invalid config.mcpServerTemplate.envVars: expected array of env var names');
+        } else {
+          for (const entry of tplCfg.envVars) {
+            if (typeof entry !== 'string' || !SAFE_ENV_VAR_NAME_RE.test(entry.trim())) {
+              errors.push(
+                'INV-16 violation in config.mcpServerTemplate.envVars: entries must be uppercase env var names only'
+              );
+            }
+          }
+        }
       }
     }
   }
@@ -928,14 +1094,17 @@ function validateConnectorConfig(id, config = {}, options = {}) {
     }
   }
 
+  const scrubbedErrors = errors.map((e) => scrubConnectorSecrets(e).text);
+  const scrubbedWarnings = warnings.map((w) => scrubConnectorSecrets(w).text);
+
   return {
-    ok: errors.length === 0,
-    valid: errors.length === 0,
+    ok: scrubbedErrors.length === 0,
+    valid: scrubbedErrors.length === 0,
     connectorId: template.id,
     enclaveBlocked,
     enclave: enclaveInfo.id,
-    errors,
-    warnings,
+    errors: scrubbedErrors,
+    warnings: scrubbedWarnings,
     template: {
       id: template.id,
       accessMode: template.accessMode,
@@ -1041,7 +1210,10 @@ function checkConnectorEnvReadiness(env = process.env, options = {}) {
 function buildWaybackCdxRequest(targetUrl, options = {}) {
   const enclaveInfo = resolveConnectorEnclave(options);
   if (enclaveInfo.error) {
-    throw createConnectorError(enclaveInfo.error, { code: 'ENCLAVE_BLOCKED', exitCode: 2 });
+    throw createConnectorError(scrubConnectorSecrets(enclaveInfo.error).text, {
+      code: 'ENCLAVE_BLOCKED',
+      exitCode: 2,
+    });
   }
   if (enclaveInfo.active) {
     throw createConnectorError(
@@ -1060,17 +1232,19 @@ function buildWaybackCdxRequest(targetUrl, options = {}) {
     });
   }
 
+  const safeArg = (val) => scrubConnectorSecrets(String(val || '')).text.slice(0, 80);
+
   const matchType = options.matchType !== undefined ? String(options.matchType).trim() : 'exact';
   if (!WAYBACK_MATCH_TYPES.has(matchType)) {
     throw createConnectorError(
-      `Invalid Wayback CDX matchType "${matchType}": expected one of ${[...WAYBACK_MATCH_TYPES].join(', ')}`,
+      `Invalid Wayback CDX matchType "${safeArg(matchType)}": expected one of ${[...WAYBACK_MATCH_TYPES].join(', ')}`,
       { code: 'INVALID_ARG', exitCode: 2 }
     );
   }
 
   const collapse = options.collapse !== undefined ? String(options.collapse).trim() : 'timestamp:6';
   if (collapse && !WAYBACK_COLLAPSE_RE.test(collapse)) {
-    throw createConnectorError(`Invalid Wayback CDX collapse parameter "${collapse}"`, {
+    throw createConnectorError(`Invalid Wayback CDX collapse parameter "${safeArg(collapse)}"`, {
       code: 'INVALID_ARG',
       exitCode: 2,
     });
@@ -1117,7 +1291,7 @@ function buildWaybackCdxRequest(targetUrl, options = {}) {
   for (const f of filters) {
     const cleanFilter = String(f || '').trim();
     if (!WAYBACK_FILTER_RE.test(cleanFilter)) {
-      throw createConnectorError(`Invalid Wayback CDX filter "${cleanFilter}"`, {
+      throw createConnectorError(`Invalid Wayback CDX filter "${safeArg(cleanFilter)}"`, {
         code: 'INVALID_ARG',
         exitCode: 2,
       });
@@ -1396,6 +1570,7 @@ module.exports = {
   TEMPLATES_PATH,
   DEFAULT_MAX_RESPONSE_BYTES,
   HARD_MAX_RESPONSE_BYTES,
+  MIN_FENCE_BYTES,
   UNTRUSTED_TAG_NAME,
   FORBIDDEN_CREDENTIAL_KEYS,
   listConnectorTemplates,

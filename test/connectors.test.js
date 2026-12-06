@@ -797,6 +797,155 @@ test('connectors/cli.js --status --json, --list --json, and --validate NEVER lea
   assert.equal(typeof connectorsCli.main, 'function');
 });
 
+test('Phase 3.5 red-team regressions: secret-echo scrubbing, multi-line PEM, CLI containment, IPv6 tunneling SSRF, sourceId, ya29., config.env/POST/nested bypasses, MIN_FENCE_BYTES, and non-string ledger enclave', (t) => {
+  const { workDir, outsideDir } = makeTempWorkspace(t);
+  writeFileRel(workDir, '.storyteller.json', JSON.stringify({ enclave: 'commercial' }));
+  const env = makeIsolatedEnv();
+  const secrets = makeSyntheticSecrets();
+  const syntheticYa29 = ['ya29.', 'a0AfH6SMBxSYNTHETIC_OAUTH_TOKEN_1234567890'].join('');
+  const multiLinePem = [
+    secrets.pemHeader,
+    'MIIE_SYNTHETIC_PRIVATE_KEY_BODY_LINE_ONE_999999',
+    'MIIE_SYNTHETIC_PRIVATE_KEY_BODY_LINE_TWO_888888',
+    ['-----END ', 'RSA PRIVATE KEY-----'].join(''),
+  ].join('\n');
+
+  // H1: Secret placed as JSON object key or nested under secret key MUST NOT echo in errors or CLI stdout
+  const keySecretNested = connectors.validateConnectorConfig(
+    'posthog',
+    { [secrets.ghp]: { apiKey: 'plain' } },
+    { cwd: workDir, env }
+  );
+  assert.equal(keySecretNested.ok, false);
+  assert.equal(JSON.stringify(keySecretNested).includes(secrets.ghp), false);
+
+  const keySecretFile = writeFileRel(workDir, 'key-secret.json', JSON.stringify({ [secrets.ghp]: 'harmless' }));
+  const cliKeySecret = runConnectorsCli(['--validate', 'posthog', '--config', keySecretFile, '--json'], {
+    cwd: workDir,
+    env,
+  });
+  assert.equal(cliKeySecret.status, 1);
+  assert.equal(`${cliKeySecret.stdout}\n${cliKeySecret.stderr}`.includes(secrets.ghp), false);
+
+  // H1: buildWaybackCdxRequest & validatePublicHttpUrl errors never echo raw secrets
+  for (const opts of [
+    { matchType: secrets.ghp },
+    { collapse: secrets.ghp },
+    { filters: [secrets.ghp] },
+  ]) {
+    assert.throws(
+      () => connectors.buildWaybackCdxRequest('https://example.com', { cwd: workDir, env, ...opts }),
+      (err) => err && !String(err.message).includes(secrets.ghp)
+    );
+  }
+  assert.throws(
+    () => connectors.validatePublicHttpUrl(`http://${secrets.ghp}/`),
+    (err) => err && !String(err.message).includes(secrets.ghp)
+  );
+
+  // H2: Multi-line PEM private key body is fully redacted inside fenceExternalPayload
+  const pemMeta = connectors.fenceExternalPayloadWithMeta('gsc', `before\n${multiLinePem}\nafter`);
+  assert.ok(pemMeta.redactedSecrets >= 1);
+  assert.equal(pemMeta.fenced.includes('MIIE_SYNTHETIC_PRIVATE_KEY_BODY_LINE_ONE_999999'), false);
+  assert.equal(pemMeta.fenced.includes('MIIE_SYNTHETIC_PRIVATE_KEY_BODY_LINE_TWO_888888'), false);
+  assert.equal(pemMeta.fenced.includes('PRIVATE KEY-----'), false);
+  assert.ok(pemMeta.fenced.includes('before'));
+  assert.ok(pemMeta.fenced.includes('after'));
+
+  // H3: connectors/cli.js --config & --diff-files enforce cwd containment, no "..", and protected-store refusal
+  const outsideCfg = writeFileRel(outsideDir, 'outside.json', '{}');
+  const outsideHtml = writeFileRel(outsideDir, 'outside.html', '<h1>Outside</h1>');
+  const inCwdHtml = writeFileRel(workDir, 'in-cwd.html', '<h1>Inside</h1>');
+  writeFileRel(workDir, '.crew.json', '{}');
+  writeFileRel(workDir, '.ai-audit/audit.json', '{}');
+
+  for (const badCfg of ['../outside/outside.json', outsideCfg, '.storyteller.json', '.crew.json', '.ai-audit/audit.json']) {
+    const res = runConnectorsCli(['--validate', 'posthog', '--config', badCfg, '--json'], { cwd: workDir, env });
+    assert.equal(res.status, 2, `--config ${badCfg} must fail closed with exit 2, got ${res.status}`);
+  }
+  for (const badSnap of ['../outside/outside.html', outsideHtml, '.storyteller.json', '.crew.json', '.ai-audit/audit.json']) {
+    const res = runConnectorsCli(['--diff-files', badSnap, inCwdHtml, '--json'], { cwd: workDir, env });
+    assert.equal(res.status, 2, `--diff-files ${badSnap} must fail closed with exit 2, got ${res.status}`);
+  }
+
+  // H4: IPv6 tunneling (6to4, Teredo), IPv4-translated, NAT64 local, site-local, special-purpose, and IPv4 192.88.99.0/24 blocked
+  const extraBlockedSsrf = [
+    'http://[2002:7f00:0001::1]/',
+    'http://[2002:a9fe:a9fe::1]/',
+    'http://[2001:0::1]/',
+    'http://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]/',
+    'http://[::ffff:0:127.0.0.1]/',
+    'http://[::ffff:0:169.254.169.254]/',
+    'http://[64:ff9b:1::127.0.0.1]/',
+    'http://[64:ff9b:1::a9fe:a9fe]/',
+    'http://[fec0::1]/',
+    'http://[2001:2::1]/',
+    'http://[2001:10::1]/',
+    'http://[2001:20::1]/',
+    'http://192.88.99.1/',
+  ];
+  for (const badUrl of extraBlockedSsrf) {
+    assert.throws(
+      () => connectors.buildWaybackCdxRequest(badUrl, { cwd: workDir, env }),
+      (err) => err && err.code === 'SSRF_BLOCKED',
+      `SSRF defense must reject ${badUrl}`
+    );
+  }
+
+  // M1: sourceId secrets never leak into <untrusted_external_human_data source="...">
+  const secretSourceMeta = connectors.fenceExternalPayloadWithMeta(secrets.ghp, 'hello');
+  assert.equal(secretSourceMeta.source, 'redacted-source');
+  assert.equal(secretSourceMeta.fenced.includes(secrets.ghp), false);
+  const cliSourceRes = runConnectorsCli(
+    ['--diff-files', inCwdHtml, inCwdHtml, '--source', secrets.ghp, '--json'],
+    { cwd: workDir, env }
+  );
+  assert.equal(cliSourceRes.status, 0, `stderr=${cliSourceRes.stderr}`);
+  assert.equal(cliSourceRes.stdout.includes(secrets.ghp), false);
+
+  // M2: Google OAuth ya29. token rejected in validateConnectorConfig and scrubbed in fenceExternalPayload
+  const ya29Val = connectors.validateConnectorConfig(
+    'google-search-console',
+    { headerHint: syntheticYa29 },
+    { cwd: workDir, env }
+  );
+  assert.equal(ya29Val.ok, false);
+  assert.equal(JSON.stringify(ya29Val).includes(syntheticYa29), false);
+  const ya29Fenced = connectors.fenceExternalPayloadWithMeta('gsc', `token=${syntheticYa29}`);
+  assert.ok(ya29Fenced.redactedSecrets >= 1);
+  assert.equal(ya29Fenced.fenced.includes(syntheticYa29), false);
+
+  // M3: Policy bypasses blocked: literal config.env values, POST + mutating path with allowlisted tool,
+  //     nested requests SQL/SSRF, nested mcpServerTemplate & readOnlyEndpoints overrides
+  const bypassConfigs = [
+    ['posthog', { env: { POSTHOG_HOST: 'http://169.254.169.254/latest/meta-data/', MY_API_KEY_V2: 'raw-unpatterned-secret-value-12345' } }],
+    ['posthog', { tool: 'query.hogql', method: 'POST', path: '/api/projects/1/persons/delete/' }],
+    ['posthog', { tool: 'query.hogql', method: 'POST', path: '/api/projects/1/query/../persons/delete/' }],
+    ['posthog', { requests: [{ tool: 'query.hogql', method: 'POST', path: '/api/projects/1/query/', hogql: 'DROP TABLE events', url: 'http://169.254.169.254/latest/meta-data/' }] }],
+    ['posthog', { mcpServerTemplate: { readOnly: false, enclaveAllowed: true } }],
+    ['posthog', { mcpServerTemplate: { env: { POSTHOG_PERSONAL_API_KEY: 'raw-unpatterned-literal', POSTHOG_HOST: 'http://169.254.169.254/' } } }],
+    ['posthog', { readOnlyEndpoints: [{ method: 'DELETE', path: '/delete', readOnlyQuery: false }] }],
+  ];
+  for (const [id, cfg] of bypassConfigs) {
+    const res = connectors.validateConnectorConfig(id, cfg, { cwd: workDir, env });
+    assert.equal(res.ok, false, `must reject policy bypass config: ${JSON.stringify(cfg)}`);
+    assert.equal(res.valid, false);
+  }
+
+  // L1: Small maxBytes + long sourceId strictly respects meta.bytes <= meta.maxBytes
+  const smallMeta = connectors.fenceExternalPayloadWithMeta('a'.repeat(64), 'hello world', { maxBytes: 128 });
+  assert.equal(smallMeta.maxBytes, connectors.MIN_FENCE_BYTES);
+  assert.ok(smallMeta.bytes <= smallMeta.maxBytes, `bytes (${smallMeta.bytes}) must be <= maxBytes (${smallMeta.maxBytes})`);
+  assert.ok(smallMeta.fenced.endsWith('\n</untrusted_external_human_data>'));
+
+  // L3: Non-string enclave in .storyteller.json fails closed
+  const boolEnclaveDir = path.join(workDir, 'bool-enclave');
+  writeFileRel(boolEnclaveDir, '.storyteller.json', JSON.stringify({ enclave: true }));
+  const boolEnclaveVal = connectors.validateConnectorConfig('wayback-cdx', {}, { cwd: boolEnclaveDir, env });
+  assert.equal(boolEnclaveVal.ok, false);
+  assert.equal(boolEnclaveVal.enclaveBlocked, true);
+});
+
 test('static invariant: connectors/index.js and connectors/cli.js perform zero network calls and zero shell spawns', () => {
   for (const filePath of [CONNECTORS_INDEX_PATH, CONNECTORS_CLI_PATH]) {
     const src = fs.readFileSync(filePath, 'utf8');
