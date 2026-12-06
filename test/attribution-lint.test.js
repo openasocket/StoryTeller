@@ -1,0 +1,429 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const attributionLint = require('../engine/attribution-lint');
+
+const REPO_ROOT = path.resolve(__dirname, '..');
+const ATTRIBUTION_CLI_PATH = path.join(REPO_ROOT, 'engine', 'attribution-lint.js');
+const MAX_COMPACT_BYTES = 8192;
+
+function makeTempWorkspace(t, prefix = 'storyteller-attribution-lint-') {
+  const rawRoot = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const root = fs.realpathSync(rawRoot);
+  const workDir = path.join(root, 'work');
+  const outsideDir = path.join(root, 'outside');
+  fs.mkdirSync(workDir, { recursive: true });
+  fs.mkdirSync(outsideDir, { recursive: true });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return { root, workDir, outsideDir };
+}
+
+function makeIsolatedEnv(extra = {}) {
+  return {
+    PATH: process.env.PATH || '',
+    HOME: os.tmpdir(),
+    ...extra,
+  };
+}
+
+function writeFileRel(baseDir, relPath, content) {
+  const full = path.join(baseDir, relPath);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, content, 'utf8');
+  return full;
+}
+
+function runAttributionCli(args, { cwd = REPO_ROOT, env = makeIsolatedEnv() } = {}) {
+  return spawnSync(process.execPath, [ATTRIBUTION_CLI_PATH, ...args], {
+    cwd,
+    env,
+    shell: false,
+    encoding: 'utf8',
+    timeout: 15000,
+    windowsHide: true,
+  });
+}
+
+function makeSampleLedger(overrides = {}) {
+  return {
+    enclave: 'commercial',
+    campaigns: [
+      {
+        id: 'CMP-01',
+        title: 'StoryTeller Launch Campaign',
+        attribution: {
+          utmCampaign: 'storyteller_v01_launch',
+          primaryEvent: 'install_all_completed',
+          owner: 'measureup',
+          wired: true,
+        },
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function makeSyntheticSecrets() {
+  return {
+    ghp: ['ghp_', 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789'].join(''),
+    aws: ['AKIA', '9876543210ZYXWVU'].join(''),
+    posthog: ['phx_', 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789'].join(''),
+  };
+}
+
+function createSymlinkOrSkip(t, target, linkPath) {
+  try {
+    fs.symlinkSync(target, linkPath);
+    return true;
+  } catch (err) {
+    if (err && (err.code === 'EPERM' || err.code === 'EACCES')) {
+      t.skip(`symlinks unavailable on this platform: ${err.code}`);
+      return false;
+    }
+    throw err;
+  }
+}
+
+// ============================================================================
+// 1. Detection of internal relative links polluted with utm_* parameters
+// ============================================================================
+
+test('detects internal relative links polluted with utm_* parameters in Markdown and HTML while ignoring clean links and code blocks', () => {
+  const md = [
+    '# Launch Page',
+    '',
+    'Clean internal links: [Docs](/docs/install), [Readme](./README.md), [Anchor](#pricing), [Search](/search?q=storyteller).',
+    'Polluted root-relative: [Pricing](/pricing?utm_source=blog&utm_medium=banner)',
+    'Polluted dot-relative: [Guide](./docs/start.md?utm_campaign=launch)',
+    'Polluted parent-relative: [Features](../features?UTM_SOURCE=nav)',
+    'Polluted reference link: [See Ref][ref-nav]',
+    '',
+    'Inline code example must be ignored: `[Example](/pricing?utm_source=code_example)`',
+    '',
+    '```markdown',
+    '[Fenced Example](/docs?utm_source=fenced_code)',
+    '```',
+    '',
+    '[ref-nav]: /compare?utm_medium=footer',
+  ].join('\n');
+
+  const mdReport = attributionLint.auditAttribution({
+    content: md,
+    filePath: 'launch.md',
+    ledger: makeSampleLedger(),
+  });
+
+  assert.equal(mdReport.internalUtmPollution.passed, false);
+  assert.equal(mdReport.internalUtmPollution.count, 4);
+  assert.equal(mdReport.summary.passed, false);
+  assert.equal(mdReport.summary.internalUtmPollutionCount, 4);
+  for (const finding of mdReport.internalUtmPollution.findings) {
+    assert.equal(finding.kind, 'internal-link-utm-pollution');
+    assert.equal(finding.severity, 'error');
+    assert.ok(finding.utmKeys.length > 0);
+  }
+  const pollutedHrefs = mdReport.internalUtmPollution.findings.map((f) => f.href);
+  assert.ok(pollutedHrefs.some((h) => h.startsWith('/pricing?')));
+  assert.ok(pollutedHrefs.some((h) => h.startsWith('./docs/start.md?')));
+  assert.ok(pollutedHrefs.some((h) => h.startsWith('../features?')));
+  assert.ok(pollutedHrefs.some((h) => h.startsWith('/compare?')));
+  assert.ok(!pollutedHrefs.some((h) => h.includes('code_example') || h.includes('fenced_code')));
+
+  // HTML internal link & form action UTM pollution
+  const html = `<!doctype html>
+<html><body>
+  <nav>
+    <a href="/docs">Clean Docs</a>
+    <a href="/signup?utm_source=header&utm_medium=nav">Polluted Header CTA</a>
+  </nav>
+  <form action="/checkout?utm_campaign=promo"><button type="submit">Pay</button></form>
+</body></html>`;
+
+  const htmlReport = attributionLint.auditAttribution({
+    content: html,
+    filePath: 'landing.html',
+    ledger: makeSampleLedger(),
+  });
+  assert.equal(htmlReport.internalUtmPollution.passed, false);
+  assert.equal(htmlReport.internalUtmPollution.count, 2);
+});
+
+// ============================================================================
+// 2. Mixed-case / whitespace / duplicate UTM drift & .storyteller.json utmCampaign parity
+// ============================================================================
+
+test('detects mixed-case, whitespace, duplicate, empty, and missing UTM parameters plus .storyteller.json utmCampaign parity', (t) => {
+  const { workDir } = makeTempWorkspace(t);
+  writeFileRel(workDir, '.storyteller.json', JSON.stringify(makeSampleLedger(), null, 2));
+
+  // 2a. Clean campaign CTA matching .storyteller.json passes cleanly
+  const cleanMd = [
+    '# StoryTeller Launch',
+    '',
+    '[Get Started](https://thecrewis.here/storyteller?utm_source=github&utm_medium=readme&utm_campaign=storyteller_v01_launch)',
+    '[![Build](https://img.shields.io/badge/build-passing-green)](https://img.shields.io/badge/build-passing-green)',
+  ].join('\n');
+
+  const cleanReport = attributionLint.auditAttribution({
+    content: cleanMd,
+    filePath: 'README.md',
+    cwd: workDir,
+    campaignId: 'CMP-01',
+    requireUtm: true,
+  });
+  assert.equal(cleanReport.summary.passed, true);
+  assert.equal(cleanReport.utmHygiene.passed, true);
+  assert.equal(cleanReport.utmHygiene.errorCount, 0);
+  assert.equal(cleanReport.utmHygiene.warningCount, 0);
+  assert.equal(cleanReport.campaign.expectedUtmCampaign, 'storyteller_v01_launch');
+
+  // 2b. Hostile UTM drift & campaign parity mismatch
+  const driftedMd = [
+    '# Broken Campaign Links',
+    '',
+    // Mixed-case keys + duplicate key + whitespace value + wrong utm_campaign
+    '[Install Now](https://thecrewis.here/storyteller?UTM_Source=GitHub&utm_source=twitter&utm_medium=docs%20nav&utm_campaign=wrong_launch_slug)',
+    // Empty utm_medium + missing utm_campaign
+    '[Try Free](https://thecrewis.here/storyteller?utm_source=hn&utm_medium=)',
+    // Missing all UTMs on CTA when --campaign / --require-utm active
+    '[Book a Demo](https://thecrewis.here/demo)',
+  ].join('\n');
+
+  const driftedReport = attributionLint.auditAttribution({
+    content: driftedMd,
+    filePath: 'launch.md',
+    cwd: workDir,
+    campaignId: 'CMP-01',
+    requireUtm: true,
+  });
+
+  assert.equal(driftedReport.summary.passed, false);
+  assert.equal(driftedReport.utmHygiene.passed, false);
+
+  const kinds = new Set(driftedReport.utmHygiene.findings.map((f) => f.kind));
+  assert.ok(kinds.has('utm-mixed-case-key'), `expected utm-mixed-case-key in ${[...kinds]}`);
+  assert.ok(kinds.has('utm-duplicate-key'), `expected utm-duplicate-key in ${[...kinds]}`);
+  assert.ok(kinds.has('utm-whitespace-value'), `expected utm-whitespace-value in ${[...kinds]}`);
+  assert.ok(kinds.has('utm-campaign-mismatch'), `expected utm-campaign-mismatch in ${[...kinds]}`);
+  assert.ok(kinds.has('utm-empty-value'), `expected utm-empty-value in ${[...kinds]}`);
+  assert.ok(kinds.has('utm-missing-required'), `expected utm-missing-required in ${[...kinds]}`);
+  assert.ok(kinds.has('utm-mixed-case-value'), `expected utm-mixed-case-value warning in ${[...kinds]}`);
+
+  const mismatch = driftedReport.utmHygiene.findings.find((f) => f.kind === 'utm-campaign-mismatch');
+  assert.equal(mismatch.actual, 'wrong_launch_slug');
+  assert.equal(mismatch.expected, 'storyteller_v01_launch');
+
+  // 2c. Unknown --campaign fails closed with exit 2
+  const mdFile = writeFileRel(workDir, 'clean.md', cleanMd);
+  const badCampaignRes = runAttributionCli(
+    ['--target', mdFile, '--campaign', 'CMP-DOES-NOT-EXIST', '--json'],
+    { cwd: workDir }
+  );
+  assert.equal(badCampaignRes.status, 2);
+  assert.match(badCampaignRes.stderr, /not found/i);
+});
+
+// ============================================================================
+// 3. HTML CTA data-event & data-ph-capture-attribute matching against primaryEvent
+// ============================================================================
+
+test('HTML CTA --check-events verifies data-event and data-ph-capture-attribute against .storyteller.json primaryEvent', (t) => {
+  const { workDir } = makeTempWorkspace(t);
+  writeFileRel(workDir, '.storyteller.json', JSON.stringify(makeSampleLedger(), null, 2));
+
+  // 3a. Valid data-event and data-ph-capture-attribute on primary CTAs pass
+  const validHtml = `<!doctype html>
+<html><body>
+  <a class="btn-primary"
+     href="https://thecrewis.here/storyteller?utm_source=web&utm_medium=hero&utm_campaign=storyteller_v01_launch"
+     data-event="install_all_completed">Install CLI</a>
+  <button class="primary-cta" data-ph-capture-attribute="install_all_completed">Run Setup</button>
+  <a data-cta="secondary" data-no-utm href="https://thecrewis.here/docs">Read Docs</a>
+</body></html>`;
+
+  const passReport = attributionLint.auditAttribution({
+    content: validHtml,
+    filePath: 'landing.html',
+    cwd: workDir,
+    campaignId: 'CMP-01',
+    checkEvents: true,
+  });
+  assert.equal(passReport.summary.passed, true);
+  assert.equal(passReport.ctaEvents.passed, true);
+  assert.equal(passReport.ctaEvents.primaryCtaCount, 2);
+  assert.equal(passReport.ctaEvents.instrumentedCount, 2);
+  assert.equal(passReport.ctaEvents.matchedCount, 2);
+  assert.equal(passReport.ctaEvents.errorCount, 0);
+
+  // 3b. Missing hook & mismatched primaryEvent both fail Gate 3
+  const badEventsHtml = `<!doctype html>
+<html><body>
+  <a class="hero-cta"
+     href="https://thecrewis.here/storyteller?utm_source=web&utm_medium=hero&utm_campaign=storyteller_v01_launch">
+     Install Without Event Hook
+  </a>
+  <button class="primary-cta" data-event="wrong_event_name">Wrong Event</button>
+  <button class="btn-primary" data-ph-capture-attribute="another_wrong_event">Wrong PostHog Event</button>
+</body></html>`;
+
+  const failReport = attributionLint.auditAttribution({
+    content: badEventsHtml,
+    filePath: 'bad-landing.html',
+    cwd: workDir,
+    campaignId: 'CMP-01',
+    checkEvents: true,
+  });
+  assert.equal(failReport.summary.passed, false);
+  assert.equal(failReport.ctaEvents.passed, false);
+  assert.equal(failReport.ctaEvents.errorCount, 3);
+  const missingHook = failReport.ctaEvents.findings.find((f) => f.kind === 'cta-missing-event-hook');
+  assert.ok(missingHook, 'expected cta-missing-event-hook finding');
+  const mismatches = failReport.ctaEvents.findings.filter((f) => f.kind === 'cta-event-mismatch');
+  assert.equal(mismatches.length, 2);
+  assert.deepEqual(mismatches[0].expected, ['install_all_completed']);
+  assert.deepEqual(mismatches[1].expected, ['install_all_completed']);
+
+  // 3c. HTML surface with zero primary CTA elements fails when primaryEvent is expected
+  const emptyCtaHtml = '<!doctype html><html><body><p>Just prose without any CTA.</p></body></html>';
+  const emptyCtaReport = attributionLint.auditAttribution({
+    content: emptyCtaHtml,
+    filePath: 'empty.html',
+    cwd: workDir,
+    campaignId: 'CMP-01',
+    checkEvents: true,
+  });
+  assert.equal(emptyCtaReport.ctaEvents.passed, false);
+  assert.ok(emptyCtaReport.ctaEvents.findings.some((f) => f.kind === 'cta-no-primary-cta'));
+});
+
+// ============================================================================
+// 4. Symlink rejection, path containment, protected outputs, secret scrubbing,
+//    and strict <= 8192-byte JSON stdout cap
+// ============================================================================
+
+test('rejects symlinks (target, ancestor dir, ledger), path traversal, and protected --out paths fail-closed (exit 2)', (t) => {
+  const { workDir, outsideDir } = makeTempWorkspace(t);
+  writeFileRel(workDir, '.storyteller.json', JSON.stringify(makeSampleLedger(), null, 2));
+  const validTarget = writeFileRel(workDir, 'launch.md', '# Launch\n[Docs](/docs)\n');
+  const outsideFile = writeFileRel(outsideDir, 'secret.md', '# Outside\n');
+  const outsideLedger = writeFileRel(outsideDir, 'ledger.json', JSON.stringify(makeSampleLedger()));
+
+  // 4a. Symlinked target file rejected
+  const symTarget = path.join(workDir, 'sym-launch.md');
+  if (createSymlinkOrSkip(t, outsideFile, symTarget)) {
+    const res = runAttributionCli(['--target', 'sym-launch.md', '--json'], { cwd: workDir });
+    assert.equal(res.status, 2, `symlinked target must exit 2, got ${res.status} stderr=${res.stderr}`);
+  }
+
+  // 4b. Target inside symlinked ancestor directory rejected
+  const symDir = path.join(workDir, 'sym-dir');
+  if (createSymlinkOrSkip(t, outsideDir, symDir)) {
+    const res = runAttributionCli(['--target', path.join('sym-dir', 'secret.md'), '--json'], { cwd: workDir });
+    assert.equal(res.status, 2, `symlinked ancestor dir must exit 2, got ${res.status}`);
+  }
+
+  // 4c. Symlinked --ledger rejected
+  const symLedger = path.join(workDir, 'sym-ledger.json');
+  if (createSymlinkOrSkip(t, outsideLedger, symLedger)) {
+    const res = runAttributionCli(['--target', 'launch.md', '--ledger', 'sym-ledger.json', '--json'], {
+      cwd: workDir,
+    });
+    assert.equal(res.status, 2, `symlinked ledger must exit 2, got ${res.status}`);
+    assert.match(res.stderr, /symlink/i);
+  }
+
+  // 4d. Path traversal rejected
+  const travRes = runAttributionCli(['--target', '../outside/secret.md', '--json'], { cwd: workDir });
+  assert.equal(travRes.status, 2);
+
+  // 4e. Protected --out targets (.storyteller.json, .crew.json, .ai-audit/*) rejected
+  for (const protectedOut of ['.storyteller.json', '.crew.json', '.ai-audit/out.json']) {
+    const res = runAttributionCli(['--target', validTarget, '--out', protectedOut, '--json'], {
+      cwd: workDir,
+    });
+    assert.equal(res.status, 2, `protected --out ${protectedOut} must exit 2`);
+  }
+
+  // 4f. Unknown CLI flag & missing --target fail closed with exit 2; --help exits 0
+  assert.equal(runAttributionCli(['--unknown-flag'], { cwd: workDir }).status, 2);
+  assert.equal(runAttributionCli(['--json'], { cwd: workDir }).status, 2);
+  assert.equal(runAttributionCli(['--help'], { cwd: workDir }).status, 0);
+});
+
+test('enforces strict <= 8192-byte JSON stdout cap, scrubs secrets, and writes full link inventory only to --out / .local/', (t) => {
+  const { workDir } = makeTempWorkspace(t);
+  writeFileRel(workDir, '.storyteller.json', JSON.stringify(makeSampleLedger(), null, 2));
+  const secrets = makeSyntheticSecrets();
+
+  // Generate an oversized surface with 160 polluted & drifted links plus synthetic secrets
+  const lines = ['# Massive Launch Stress Test', ''];
+  for (let i = 0; i < 80; i += 1) {
+    lines.push(
+      `[Internal Polluted Link ${i}](/internal/page-${i}/${'segment-'.repeat(6)}?utm_source=nav_${i}&utm_medium=header&api_key=${secrets.ghp})`
+    );
+    lines.push(
+      `[Get Started ${i}](https://example.com/campaign/${i}/${'longpath-'.repeat(6)}?UTM_Source=Partner_${i}&utm_source=dup_${i}&utm_medium=social%20post&utm_campaign=wrong_slug_${i}&token=${secrets.posthog}&ref=${secrets.aws})`
+    );
+  }
+  const bigFile = writeFileRel(workDir, 'massive.md', lines.join('\n'));
+
+  // 1. Default compact --json stdout MUST be strictly <= 8192 bytes and omit full inventory.links
+  const compactRes = runAttributionCli(
+    ['--target', 'massive.md', '--campaign', 'CMP-01', '--require-utm', '--json'],
+    { cwd: workDir }
+  );
+  assert.equal(compactRes.status, 0, `stderr=${compactRes.stderr}`);
+  const stdoutBytes = Buffer.byteLength(compactRes.stdout, 'utf8');
+  assert.ok(
+    stdoutBytes <= MAX_COMPACT_BYTES,
+    `JSON stdout must be <= ${MAX_COMPACT_BYTES} bytes, got ${stdoutBytes}`
+  );
+
+  const compactReport = JSON.parse(compactRes.stdout);
+  assert.equal(compactReport.ok, true);
+  assert.equal(compactReport.truncated, true);
+  assert.equal(compactReport.summary.passed, false);
+  assert.equal(compactReport.summary.totalLinks, 160);
+  assert.equal(compactReport.summary.internalUtmPollutionCount, 80);
+  assert.equal(compactReport.inventory && compactReport.inventory.links, undefined);
+  assert.equal(compactReport.security.secretDetectedInInput, true);
+
+  // Zero raw secrets in stdout or stderr
+  const combinedOut = `${compactRes.stdout}\n${compactRes.stderr}`;
+  for (const secretVal of Object.values(secrets)) {
+    assert.equal(combinedOut.includes(secretVal), false, `secret leaked in CLI output: ${secretVal}`);
+  }
+
+  // 2. --out .local/full-inventory.json writes full scrubbed inventory to disk while keeping stdout <= 8192 bytes
+  const outRes = runAttributionCli(
+    ['--target', bigFile, '--campaign', 'CMP-01', '--out', '.local/full-inventory.json', '--json'],
+    { cwd: workDir }
+  );
+  assert.equal(outRes.status, 0, `stderr=${outRes.stderr}`);
+  assert.ok(Buffer.byteLength(outRes.stdout, 'utf8') <= MAX_COMPACT_BYTES);
+  const outCompact = JSON.parse(outRes.stdout);
+  assert.equal(outCompact.fullReportPath, '.local/full-inventory.json');
+  assert.equal(outCompact.inventory && outCompact.inventory.links, undefined);
+
+  const fullPath = path.join(workDir, '.local', 'full-inventory.json');
+  assert.ok(fs.existsSync(fullPath), 'full inventory JSON must be written to --out path');
+  const fullRaw = fs.readFileSync(fullPath, 'utf8');
+  for (const secretVal of Object.values(secrets)) {
+    assert.equal(fullRaw.includes(secretVal), false, 'full report file must scrub raw secrets');
+  }
+  const fullJson = JSON.parse(fullRaw);
+  assert.equal(fullJson.inventory.writtenToFullReport, true);
+  assert.equal(fullJson.inventory.links.length, 160);
+});
+
+test('static invariant: engine/attribution-lint.js performs zero network calls and zero child_process spawns', () => {
+  const src = fs.readFileSync(ATTRIBUTION_CLI_PATH, 'utf8');
+  assert.doesNotMatch(src, /\brequire\(\s*['"](?:node:)?(?:http|https|http2|dgram|tls|child_process)['"]\s*\)/);
+  assert.doesNotMatch(src, /\bfetch\s*\(/);
+});
