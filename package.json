@@ -35,6 +35,7 @@
     "hooks/",
     "lib/",
     "engine/",
+    "connectors/",
     "rules/",
     "pi-extension/",
     "scripts/install-all.js",
@@ -51,6 +52,7 @@
     "build:assets": "node scripts/build-assets.mjs",
     "lint:copy": "node engine/copy-seo-lint.js",
     "check:tools": "node scripts/install-tools.js --check",
-    "install:tools": "node scripts/install-tools.js"
+    "install:tools": "node scripts/install-tools.js",
+    "check:connectors": "node connectors/cli.js --status --json"
   }
 }
