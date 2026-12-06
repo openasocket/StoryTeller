@@ -23,7 +23,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/version-v0.1.8%20%C2%B7%20AGPL--3.0-111827?style=flat-square&labelColor=1f2937" alt="Version v0.1.8 · AGPL-3.0-only"></a>
   <a href="INSTALL.md"><img src="https://img.shields.io/badge/harnesses-9%20supported-1d4ed8?style=flat-square&labelColor=111827" alt="9 harnesses supported"></a>
-  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-75%20passing-0f766e?style=flat-square&labelColor=111827" alt="75 tests passing"></a>
+  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-124%20passing-0f766e?style=flat-square&labelColor=111827" alt="124 tests passing"></a>
   <a href="AGENTS.md"><img src="https://img.shields.io/badge/gates-Differentiated%20%C2%B7%20Proof--Backed%20%C2%B7%20Attribution--Wired-b45309?style=flat-square&labelColor=111827" alt="Gates: Differentiated · Proof-Backed · Attribution-Wired"></a>
   <a href="CREW_PROTOCOL.md"><img src="https://img.shields.io/badge/memory-3--Tier%20%C2%B7%20Compartment%20Wall%20%C2%B7%20Anti--Poisoning-4338ca?style=flat-square&labelColor=111827" alt="3-Tier Memory · Compartment Wall · Anti-Poisoning"></a>
 </p>
@@ -163,6 +163,66 @@ Full destinations, pruning rules, and env overrides live in [`INSTALL.md`](./INS
 
 ---
 
+## Local Audit Engines, Offline Datasets & Read-Only Connectors
+
+All engines, offline dataset loaders, tool installers, and connector helpers load strictly **on demand**—ordinary standby prompts emit `0` bytes from hooks, and every CLI emits compact JSON capped at `<= 8 KiB` (`8192` bytes) on stdout while isolating bulky raw artifacts to `.local/` or an explicit `--out <path>`.
+
+### Deterministic Local Audit Engines (`$0`)
+
+| Engine (`package.json` Script) | File | What It Verifies |
+| :--- | :--- | :--- |
+| **Copy, SEO, JSON-LD & 5-Second Clarity/AEO** (`npm run lint:copy`) | [`engine/copy-seo-lint.js`](./engine/copy-seo-lint.js) | Readability (Flesch-Kincaid grade, Flesch reading ease, passive-voice ratio), anti-slop banlist hits, `INV-DC-10` regulated copy lock, HTML OpenGraph/Twitter tags, JSON-LD `schema-org-vocab` compliance, heading hierarchy, local relative file & `#anchor` broken links (zero network by default; optional `--use-lychee` runs `lychee --offline --format json`), and the 5-second clarity / AEO extractability scorer (`scoreClarityAndAeo`). Integrates Crew Foundry's `copy_readability_slop_lint` WASM evaluator when `crew` is on `PATH` (unless `--no-foundry` is passed) with deterministic pure-JS fallback. |
+| **Claim Parity & Vaporware Verifier** (`npm run lint:claims`) | [`engine/claim-parity.js`](./engine/claim-parity.js) | Resolves `.storyteller.json` `claimsRegistry[].shippedEvidence` repo-relative citations against files on disk, flags unverified or stale claims in active/launched campaigns, scans copy for unbacked quantitative, benchmark, superlative, or regulated-certification assertions missing verified `CLM-XX` citations, and emits read-only censored `< 4096`-byte LF-only `rainmakerInboxProposals` without mutating any Crew store. |
+| **Attribution & UTM Link Hygiene** (`npm run lint:attribution`) | [`engine/attribution-lint.js`](./engine/attribution-lint.js) | Flags internal relative links polluted with `utm_*` query params, validates `utm_source` / `utm_medium` / `utm_campaign` formatting (mixed-case, whitespace, empty, duplicate keys) and `.storyteller.json` `campaigns[].attribution.utmCampaign` parity (`--campaign <id>`, `--require-utm`), and checks HTML primary CTA `data-event` / `data-ph-capture-attribute` hooks against `primaryEvent` (`--check-events`). |
+
+```bash
+# Compact <= 8 KiB JSON summaries on stdout (full reports write only via --write-full to .local/ or --out <path>)
+npm run lint:copy -- --target README.md --json
+npm run lint:claims -- --target README.md --json
+npm run lint:attribution -- --target README.md --json
+```
+
+### Offline Datasets (`$CREW_CONFIG_DIR/datasets/`) & `--enclave` Posture
+
+[`engine/datasets.js`](./engine/datasets.js) loads SHA-256 verified offline datasets from `$CREW_CONFIG_DIR/datasets/<id>/` (via `current.json` pointer) or delegates on demand to `crew datasets query --dataset <id> --json` (`shell: false`, scrubbed child env), falling back to a compact built-in core (`<= 4 KiB`) before datasets are synced:
+
+- **`schema-org-vocab`** — Valid Schema.org `@context` values plus required and recommended JSON-LD properties (`SoftwareApplication`, `WebSite`, `WebPage`, `Organization`, `Article`, `TechArticle`, `BlogPosting`, `Product`, `FAQPage`, `HowTo`, `BreadcrumbList`).
+- **`storyteller-anti-slop-banlist`** — Curated AI-slop, hype, and filler cliché patterns with concrete replacement prompts.
+- **`storyteller-positioning-frameworks`** — Curated positioning and category-wedge frameworks for offline ICP and copy reviews.
+- **`--enclave[=<id>]` offline posture:** Strictly zero outbound network calls; enforces `INV-DC-10` Copy Lock (*"Control Readiness & Pre-Assessment Evidence"* only) on regulated enclaves, blocks live remote audits (`lighthouse`, online `lychee`) in [`engine/cli-runner.js`](./engine/cli-runner.js), and fails closed on every external connector template.
+
+### Opt-In Local CLI Accelerators
+
+[`scripts/install-tools.js`](./scripts/install-tools.js) provides an explicit, user-invoked cross-platform installer (`shell: false`, scrubbed child env, zero `curl | sh` or `wget | sh`) for optional local CLI accelerators wrapped by [`engine/cli-runner.js`](./engine/cli-runner.js). StoryTeller never auto-installs binaries during hooks or agent turns.
+
+- **Core tools:** `lychee` (broken links), `lighthouse` (SEO/accessibility/Core Web Vitals), `jq` (JSON filtering)
+- **Optional tool:** `html-validate` (HTML5 semantic markup validation)
+- **Safe bounded execution ([`engine/cli-runner.js`](./engine/cli-runner.js)):** Unconditionally passes `--headless=new`, `--no-sandbox`, `--use-mock-keychain`, and `--password-store=basic` to Chrome/Lighthouse, blocks cloud metadata endpoints and remote URLs under `--enclave`, caps stdout JSON at `<= 8 KiB`, and writes raw tool output only to `.local/` (`--write-raw`) or `--out <path>`.
+
+```bash
+npm run check:tools                                  # read-only installed vs. missing status
+npm run install:tools -- --dry-run                   # preview exact package-manager plan
+node scripts/install-tools.js --dry-run --category all --json
+```
+
+### Read-Only API/MCP Connectors & Auto-Discovery
+
+[`connectors/templates.json`](./connectors/templates.json), [`connectors/index.js`](./connectors/index.js), and [`connectors/cli.js`](./connectors/cli.js) ship 4 strictly read-only connector templates (`google-search-console`, `posthog`, `plausible`, `wayback-cdx`) enforcing:
+
+- **`INV-16` env-var-only auth:** `--status` reports env-var presence booleans only (never secret values); inline credential literals and mutating HTTP/SQL/tool overrides are rejected fail-closed.
+- **`<untrusted_external_human_data>` response fencing:** External payloads and offline competitor messaging diffs (`--diff-files`) are scrubbed, sanitized against closing-tag breakouts, ANSI/control escapes, and Crew wire-tag smuggling, and capped at `<= 8 KiB` default (`<= 16 KiB` hard ceiling).
+- **SSRF & enclave protection:** `wayback-cdx` blocks non-HTTP schemes, embedded URL credentials, loopback/RFC1918/link-local/metadata IPv4 and IPv6 ranges, and internal/single-label hostnames; all 4 templates set `enclaveAllowed: false`.
+
+```bash
+node connectors/cli.js --list --json
+npm run check:connectors                             # alias: node connectors/cli.js --status --json
+node connectors/cli.js --validate posthog --json
+```
+
+**`crew-persona.json` `"tooling"` Auto-Discovery:** Repo-root [`crew-persona.json`](./crew-persona.json) declares an optional `"tooling"` block (`engine`, `engines`, `toolInstaller`, `connectors`, `datasets`, `foundryBuiltins`) using strictly repo-relative POSIX paths (zero traversal, zero symlinks). During sync, [`scripts/install-all.js`](./scripts/install-all.js) validates every path fail-closed and strips repo-local `tooling` alongside `installerTargets` before writing `$CREW_CONFIG_DIR/registry/personas/storyteller.json` for Rust `#[serde(deny_unknown_fields)]` compatibility.
+
+---
+
 ## Real Usage Examples & Outputs
 
 ### 1. One-Shot & Session Workflows
@@ -219,19 +279,25 @@ Emits a structured JSON sync report without writing to disk—containing `versio
 npm test   # runs: node --test test/*.test.js
 ```
 
-**75 tests passing across 8 zero-dependency `node:test` suites:**
+**124 tests passing across 13 zero-dependency `node:test` suites:**
 - [`test/activation.test.js`](./test/activation.test.js) — Silent standby default, one-shot `/storyteller <prompt>`, session toggles, `/crew` lazy relevance-gated activation, `disable-model-invocation: true`
 - [`test/antigravity-mode.test.js`](./test/antigravity-mode.test.js) — Reversible `1x` skills ↔ `4x` agents round-trip, manifest `"agents"` stripping/restoration, symlink & oversized-file fail-closed guards
 - [`test/assets-xml.test.js`](./test/assets-xml.test.js) — Strict XML validation of all 18 `assets/*.svg` files, font-stack parity, XML escaping, safe target symlink guards
+- [`test/attribution-lint.test.js`](./test/attribution-lint.test.js) — Internal `utm_*` pollution, UTM key/value hygiene & `.storyteller.json` `utmCampaign` parity, HTML CTA `data-event` / `data-ph-capture-attribute` matching, symlink/protected-output fail-closed guards, `<= 8 KiB` JSON stdout cap
+- [`test/connectors.test.js`](./test/connectors.test.js) — All 4 read-only connector templates, `INV-16` embedded-secret & mutating-action rejections, enclave fail-closed blocks, `<untrusted_external_human_data>` breakout/smuggling/ANSI/secret defenses, Wayback CDX SSRF defenses, offline `--diff-files`
+- [`test/context-cost-guardrails.test.js`](./test/context-cost-guardrails.test.js) — Standby context-cost & security regressions: skill `description <= 140` UTF-8 bytes & `allow_implicit_invocation: false`, `<= 24 KiB` file cap with zero inline dataset blobs, `0`-byte standby stdout across hooks, static `shell: false` / zero-leak checks, Chrome keychain flags, repo-relative `crew-persona.json` `"tooling"` paths
+- [`test/copy-seo-lint.test.js`](./test/copy-seo-lint.test.js) — Offline datasets loader & SHA-256 verification, readability/anti-slop/Foundry fallback, `INV-DC-10` regulated copy lock, OG/Twitter/JSON-LD `schema-org-vocab`, heading & local link checks, 5-second clarity/AEO scorer, and `claim-parity.js` vaporware & `rainmakerInboxProposals` verification
 - [`test/cursor.test.js`](./test/cursor.test.js) — Cursor manifests, `.mdc` rule, `hooks/cursor-adapter.js` translation & fail-closed exit `2`, idempotent `hooks.json` merging
 - [`test/graph-navigation.test.js`](./test/graph-navigation.test.js) — Validate-first lazy-load contract for `st` & `graph-nav`, CLI/env/registry precedence, zero eager guide bloat, zero hardcoded local paths
 - [`test/hooks.test.js`](./test/hooks.test.js) — Ledger censorship, all 3 wire envelopes, slash commands, RT-GATE-01 multi-view de-obfuscation, `EL-01` symlink & `ln`-source closure, `EL-04` full-level generic secret & unsafe-shell blocks, dynamic §4.5 sibling stores, Codex `apply_patch` & Grok tools
+- [`test/install-tools.test.js`](./test/install-tools.test.js) — Cross-platform `scripts/install-tools.js` (`darwin`/`linux`/`win32`, `--check`, `--dry-run`, `--no-sudo`, Windows `.cmd` safe shims) and `engine/cli-runner.js` bounded execution, `--enclave` remote blocks, and Chrome safety flags
 - [`test/memory.test.js`](./test/memory.test.js) — `$CREW_CONFIG_DIR` commercial & regulated enclave layouts, `< 4096`-byte LF-only JSONL caps, Compliance Compartment Wall, Anti-Memory-Poisoning Gate, anti-rut decay, GRPO `[-10, 10]`, Memory Inspector verbs
-- [`test/portable.test.js`](./test/portable.test.js) — 9-harness layout, ESM Pi/OpenCode extensions, asset headers, `AGENTS.md`/`SKILL.md` byte-identity, RT-GATE-10 Windows `.cmd` shim containment, hardened TOML mergers, cache & standalone skill pruning
+- [`test/portable.test.js`](./test/portable.test.js) — 9-harness layout, ESM Pi/OpenCode extensions, asset headers, `AGENTS.md`/`SKILL.md` byte-identity, `crew-persona.json` `"tooling"` validation & drop-in stripping, RT-GATE-10 Windows `.cmd` shim containment, hardened TOML mergers, cache & standalone skill pruning
 
 ### Shipped Runtime & Filesystem Safety Invariants
 
-- **Atomic Symlink-Safe I/O ([`lib/fs-safe.js`](./lib/fs-safe.js)):** `O_CREAT|O_EXCL|O_NOFOLLOW` sibling-temp atomic writes with guaranteed `.tmp` cleanup, `O_NOFOLLOW` appends, ancestor & recursive symlink-tree rejection (`lstatSync`), and bounded regular-file reads.
+- **Atomic Symlink-Safe I/O ([`lib/fs-safe.js`](./lib/fs-safe.js)):** `O_CREAT|O_EXCL|O_NOFOLLOW` sibling-temp atomic writes with automatic `.tmp` cleanup, `O_NOFOLLOW` appends, ancestor & recursive symlink-tree rejection (`lstatSync`), and bounded regular-file reads.
+- **Standby Context-Cost & Zero-Byte Hook Guardrails ([`test/context-cost-guardrails.test.js`](./test/context-cost-guardrails.test.js)):** Enforces single-line skill `description <= 140` UTF-8 bytes, `disable-model-invocation: true`, `allow_implicit_invocation: false`, `<= 24 KiB` file caps across `skills/`, `agents/`, `rules/`, and `AGENTS.md` with zero inline dataset blobs, `0`-byte standby stdout from hooks, Chrome `--use-mock-keychain` + `--password-store=basic`, and `shell: false` / zero-leak checks across `engine/`, `connectors/`, and `scripts/install-tools.js`.
 - **Fail-Closed `PreToolUse` Gatekeeper ([`hooks/guard.js`](./hooks/guard.js), [`hooks/ledger.js`](./hooks/ledger.js)):** Multi-view RT-GATE-01 censorship (raw, NFKC normalized, JSON-unescaped, URL-decoded, Base64-decoded), immutable `.ai-audit/` VIBES and `.crew.json` write-protection, isolation of all 12 built-in + dynamic `$CREW_CONFIG_DIR/registry/personas/*.json` sibling stores, `EL-01` symlink `realpathSync` & `ln`-source checks, and `EL-04` `full`+`paranoid` unsafe-shell/TLS and generic literal credential blocking (covering Claude, Cursor, Codex `apply_patch`, and Grok tools).
 - **Enclave & Anti-Poisoning Isolation ([`hooks/memory.js`](./hooks/memory.js)):** Compliance Compartment Wall isolates regulated enclaves (`cmmc`, `finsec`, `hipaa`, `regulated`) from commercial/global stores; Memory Write Authority blocks untrusted payloads (`<untrusted_*_data>`) from mutating `preferences` or `learned-skills`.
 - **Shell-Free Hardened Installer ([`scripts/install-all.js`](./scripts/install-all.js)):** `shell: false` unconditionally, RT-GATE-10 Windows `.cmd`/`.bat` shim resolution to verified directory-contained Node entrypoints via `process.execPath` (rejecting `.ps1`/`.vbs`/`.js`/`.jse`/`.wsf`/`.wsh`/`.hta`), comment/multiline-safe TOML mergers, and per-harness error isolation.

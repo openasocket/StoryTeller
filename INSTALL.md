@@ -81,9 +81,91 @@ Value-taking flags (`--harness`, `--harnesses`, `--antigravity-mode`, `--sloptim
 
 On **every non-dry-run sync** (even when `--sloptimize` / `--graph-nav` flags are omitted), StoryTeller updates its own drop-in Crew registry and standalone tooling policy (never mutating `$CREW_CONFIG_DIR/registry.json` or sibling persona stores):
 
-- **`$CREW_CONFIG_DIR/registry/personas/storyteller.json`** — Atomically written §4.5 self-describing persona descriptor (strips repo-local `installerTargets`).
+- **`$CREW_CONFIG_DIR/registry/personas/storyteller.json`** — Atomically written §4.5 self-describing persona descriptor (validates repo-root [`crew-persona.json`](./crew-persona.json) `"tooling"` paths fail-closed as repo-relative regular files, then strips both repo-local `installerTargets` and `tooling` for Rust `#[serde(deny_unknown_fields)]` compatibility).
 - **`$CREW_CONFIG_DIR/registry/presence.jsonl`** — Appends a single `< 4096`-byte LF-only `persona.registered` event line.
 - **`$CREW_CONFIG_DIR/personas/storyteller/config.json`** — `persistToolingConfig` atomically merges resolved `tooling` settings (`sloptimize`, `graphNavigation`, and optional prompt paths, resolved via CLI > env > `$CREW_CONFIG_DIR/registry.json` > existing config > `auto`) while preserving existing keys.
+
+Repo-root [`crew-persona.json`](./crew-persona.json) also declares an optional `"tooling"` auto-discovery block with strictly repo-relative POSIX paths (`engine`, `engines`, `toolInstaller`, `connectors`, `datasets`, `foundryBuiltins`) so external Crew runners can discover StoryTeller's local engines, opt-in tool installer, connector templates, offline dataset slugs, and Foundry builtin (`copy_readability_slop_lint`) without eager context loading.
+
+## Local Audit Engines & Offline Datasets
+
+StoryTeller ships three zero-dependency deterministic local audit engines (all capped at `<= 8 KiB` compact JSON on stdout; full inventories/reports write only via `--write-full` into `.local/` or an explicit `--out <path>` that refuses Crew stores and `.ai-audit/`):
+
+```bash
+# 1. Copy readability, anti-slop, INV-DC-10, OG/Twitter/JSON-LD, headings, local links & 5-second clarity/AEO
+npm run lint:copy -- --target README.md --json
+# Optional flags: --enclave[=<id>], --no-foundry, --use-lychee, --write-full, --out <path>
+
+# 2. claimsRegistry shippedEvidence verification, unbacked assertion scan & read-only rainmakerInboxProposals
+npm run lint:claims -- --target README.md --json
+# Optional flags: --ledger <path>, --enclave[=<id>], --write-full, --out <path>
+
+# 3. Internal utm_* pollution, UTM formatting & .storyteller.json campaign parity, HTML CTA event hooks
+npm run lint:attribution -- --target README.md --json
+# Optional flags: --campaign <id>, --ledger <path>, --require-utm, --check-events, --write-full, --out <path>
+```
+
+- **Foundry + Local Fallback:** [`engine/copy-seo-lint.js`](./engine/copy-seo-lint.js) delegates readability/anti-slop scoring to Crew Foundry's `copy_readability_slop_lint` WASM evaluator when `crew` is on `PATH` (unless `--no-foundry` is passed) and falls back cleanly to its deterministic local JavaScript implementation otherwise.
+- **Offline Datasets (`$CREW_CONFIG_DIR/datasets/`):** [`engine/datasets.js`](./engine/datasets.js) reads SHA-256 verified offline bundles (`schema-org-vocab`, `storyteller-anti-slop-banlist`, `storyteller-positioning-frameworks`) via `$CREW_CONFIG_DIR/datasets/<id>/current.json` (or on-demand `crew datasets query --dataset <id> --json`), falling back to a compact `<= 4 KiB` built-in core when unsynced. Populate full datasets when online with `crew datasets sync --dataset schema-org-vocab` (and corresponding StoryTeller dataset packs).
+- **`--enclave[=<id>]` Offline Posture:** Zero outbound network calls across engines and dataset loaders; enforces `INV-DC-10` Copy Lock (*"Control Readiness & Pre-Assessment Evidence"* only) on regulated enclaves, blocks live remote CLI audits (`lighthouse`, online `lychee`) in [`engine/cli-runner.js`](./engine/cli-runner.js), and blocks all external API/MCP connectors fail-closed.
+
+## Opt-In Local CLI Tools (`scripts/install-tools.js`)
+
+StoryTeller never auto-installs binaries during hooks or agent turns. Use the explicit, cross-platform installer ([`scripts/install-tools.js`](./scripts/install-tools.js), `shell: false`, scrubbed child env, zero `curl | sh` or `wget | sh`) to inspect or install optional local CLI accelerators:
+
+```bash
+# Inspect installed vs. missing tools (writes nothing)
+npm run check:tools
+node scripts/install-tools.js --check --json
+
+# Preview exact package-manager commands without installing
+npm run install:tools -- --dry-run
+node scripts/install-tools.js --dry-run --category all --json
+
+# Install core tools (lychee, lighthouse, jq) or all tools including html-validate
+node scripts/install-tools.js --category core
+node scripts/install-tools.js --category all
+node scripts/install-tools.js --tools lychee,jq --no-sudo
+```
+
+| Tool ID | Category | Scope | Platform Package Managers (`shell: false`) | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `lychee` | `links` | Core | macOS: `brew`, `cargo` · Linux: `cargo`, `brew`, `pacman`, `apt` · Windows: `winget`, `scoop`, `cargo` | Fast broken-link checker for Markdown, HTML, and URLs |
+| `lighthouse` | `seo-perf` | Core | macOS / Linux / Windows: `npm` (`install -g lighthouse`, user-prefix aware on POSIX) | SEO, accessibility, and Core Web Vitals auditor |
+| `jq` | `data` | Core | macOS: `brew` · Linux: `apt`, `dnf`, `pacman`, `brew` · Windows: `winget`, `scoop`, `choco` | Deterministic JSON filtering for reports and attribution payloads |
+| `html-validate` | `markup` | Optional | macOS / Linux / Windows: `npm` (`install -g html-validate`, user-prefix aware on POSIX) | Optional HTML5 and semantic markup validator |
+
+**Installer Flags:** `--check` / `--list`, `--dry-run`, `--category <links|seo-perf|data|markup|core|optional|all>`, `--tools <csv>`, `--platform <darwin|linux|win32>`, `--no-sudo` (skip Linux root package managers), `--fail-fast`, `--json` (`<= 8 KiB`).
+
+**Bounded Runner ([`engine/cli-runner.js`](./engine/cli-runner.js)):** Invokes installed `lychee`, `lighthouse`, `jq`, or `html-validate` binaries on demand with `shell: false`, scrubbed child env, unconditional Chrome safety flags (`--headless=new`, `--no-sandbox`, `--use-mock-keychain`, `--password-store=basic`), cloud-metadata & `--enclave` remote URL blocking, `<= 8 KiB` compact JSON stdout, and raw output isolated to `.local/` (`--write-raw`) or `--out <path>`.
+
+## Read-Only API & MCP Connector Templates (`connectors/`)
+
+StoryTeller ships 4 strictly read-only connector templates in [`connectors/templates.json`](./connectors/templates.json) with offline validation and status helpers in [`connectors/cli.js`](./connectors/cli.js) and [`connectors/index.js`](./connectors/index.js):
+
+```bash
+# List templates and read-only tool allowlists
+node connectors/cli.js --list --json
+
+# Check env-var presence booleans only (INV-16: never prints secret values)
+npm run check:connectors
+node connectors/cli.js --status --enclave=cmmc --json
+
+# Validate a connector descriptor or config file fail-closed
+node connectors/cli.js --validate posthog --json
+
+# Deterministic offline competitor messaging diff wrapped in <untrusted_external_human_data>
+node connectors/cli.js --diff-files old-snapshot.html new-snapshot.html --json
+```
+
+| Connector ID | Owning Personas | Auth Mode (`INV-16`) | Required / Auth Env Vars | Optional Env Vars | Enclave Allowed |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `google-search-console` | `storyteller` | `env-var-only` | `GSC_SITE_URL` + one of `GSC_OAUTH_ACCESS_TOKEN`, `GSC_SERVICE_ACCOUNT_JSON_PATH` | *(none)* | `false` |
+| `posthog` | `storyteller`, `measureup` | `env-var-only` | `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID` | `POSTHOG_HOST` | `false` |
+| `plausible` | `storyteller`, `measureup` | `env-var-only` | `PLAUSIBLE_API_KEY`, `PLAUSIBLE_SITE_ID` | `PLAUSIBLE_HOST` | `false` |
+| `wayback-cdx` | `storyteller` | `public-readonly` | *(none)* | `WAYBACK_USER_AGENT` | `false` |
+
+- **Security Invariants:** Never commit API keys or inline raw credential literals into connector configs—configure environment variables in your local shell or secret manager (`INV-16`). All external connector outputs and offline diffs are fenced inside `<untrusted_external_human_data>` (`<= 8 KiB` default, `<= 16 KiB` hard ceiling) with secret redaction, breakout/ANSI/wire-tag sanitization, read-only method/tool/SQL enforcement, and SSRF IP/hostname blocking on `wayback-cdx`.
 
 ## Environment Variables
 
@@ -125,3 +207,20 @@ On **every non-dry-run sync** (even when `--sloptimize` / `--graph-nav` flags ar
 | `CREW_EAGER_LOAD` | *(unset)* | Set `CREW_EAGER_LOAD=1` for legacy upfront context loading on `SessionStart` without lazy gating. |
 | `CREW_HARNESS` | *(auto-detected)* | Override Layer 2 runtime harness detection (`claude`, `codex`, `copilot`, `grok`, `antigravity`, `gemini`, `pi`, `opencode`, `cursor`, `crew`). |
 | `CREW_SESSION_STATE_DIR` | `$CREW_CONFIG_DIR/session-state` (or `$TMPDIR/crew-sessions-<uid>`) | Override shared cross-persona Crew session activation state directory. |
+
+### Read-Only Connector Environment Variables (`INV-16`, Optional)
+
+Configure these only in your local shell or secret manager; never store credential values in git or JSON config files.
+
+| Variable | Connector | Purpose |
+| :--- | :--- | :--- |
+| `GSC_SITE_URL` | `google-search-console` | Verified Search Console property URL (required for `google-search-console`). |
+| `GSC_OAUTH_ACCESS_TOKEN` | `google-search-console` | OAuth bearer token (one of `GSC_OAUTH_ACCESS_TOKEN` or `GSC_SERVICE_ACCOUNT_JSON_PATH` required). |
+| `GSC_SERVICE_ACCOUNT_JSON_PATH` | `google-search-console` | Local path to read-only Google service account JSON file (alternative to `GSC_OAUTH_ACCESS_TOKEN`). |
+| `POSTHOG_PERSONAL_API_KEY` | `posthog` | Read-only PostHog personal API key (required for `posthog`). |
+| `POSTHOG_PROJECT_ID` | `posthog` | Target PostHog project ID (required for `posthog`). |
+| `POSTHOG_HOST` | `posthog` | Optional self-hosted or regional PostHog base URL. |
+| `PLAUSIBLE_API_KEY` | `plausible` | Read-only Plausible Stats API key (required for `plausible`). |
+| `PLAUSIBLE_SITE_ID` | `plausible` | Plausible site domain/ID (required for `plausible`). |
+| `PLAUSIBLE_HOST` | `plausible` | Optional self-hosted Plausible base URL. |
+| `WAYBACK_USER_AGENT` | `wayback-cdx` | Optional custom User-Agent header for public Wayback CDX requests. |
