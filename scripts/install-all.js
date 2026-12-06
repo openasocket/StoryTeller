@@ -1857,6 +1857,47 @@ function syncPiAndOpenCode(bins, home, version, opts) {
 // §4.5 Dynamic Self-Describing Persona Manifest & Drop-In Presence Registry
 // ---------------------------------------------------------------------------
 
+const SAFE_TOOLING_ID_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
+
+function isSafeRepoRelativePath(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed !== value) return false;
+  if (ASCII_CONTROL_RE.test(trimmed)) return false;
+  if (trimmed.startsWith('/') || trimmed.includes('\\') || /^[A-Za-z]:/.test(trimmed)) return false;
+  if (path.isAbsolute(trimmed)) return false;
+  const segments = trimmed.split('/');
+  if (segments.some((seg) => !seg || seg === '.' || seg === '..')) return false;
+  return true;
+}
+
+function validatePersonaTooling(tooling) {
+  if (tooling === undefined) return;
+  if (!tooling || typeof tooling !== 'object' || Array.isArray(tooling)) {
+    throw new Error('Invalid crew-persona.json: tooling must be a JSON object');
+  }
+  for (const pathKey of ['engine', 'toolInstaller', 'connectors']) {
+    if (tooling[pathKey] !== undefined && !isSafeRepoRelativePath(tooling[pathKey])) {
+      throw new Error(`Invalid crew-persona.json: tooling.${pathKey} must be a safe repo-relative POSIX path`);
+    }
+  }
+  if (tooling.engines !== undefined) {
+    if (!Array.isArray(tooling.engines) || tooling.engines.length === 0 || tooling.engines.some((p) => !isSafeRepoRelativePath(p))) {
+      throw new Error('Invalid crew-persona.json: tooling.engines must be a non-empty array of safe repo-relative POSIX paths');
+    }
+  }
+  for (const idListKey of ['datasets', 'foundryBuiltins']) {
+    if (tooling[idListKey] !== undefined) {
+      if (
+        !Array.isArray(tooling[idListKey]) ||
+        tooling[idListKey].some((item) => typeof item !== 'string' || !SAFE_TOOLING_ID_RE.test(item))
+      ) {
+        throw new Error(`Invalid crew-persona.json: tooling.${idListKey} must be an array of safe identifier strings`);
+      }
+    }
+  }
+}
+
 /**
  * Validates repo-root `crew-persona.json` against §4.5 invariants, and on non-dry-run
  * atomically writes ONLY `$CREW_CONFIG_DIR/registry/personas/storyteller.json` and appends
@@ -1882,11 +1923,13 @@ function registerPersonaPresence(options = {}) {
   if (descriptor.storeFile !== `.${expectedId}.json`) {
     throw new Error(`Invalid crew-persona.json: storeFile must equal ".${expectedId}.json"`);
   }
+  validatePersonaTooling(descriptor.tooling);
 
-  // Strip repo-local installerTargets before writing drop-in descriptor so Rust
+  // Strip repo-local installerTargets and tooling before writing drop-in descriptor so Rust
   // #[serde(deny_unknown_fields)] in registry_discovery.rs accepts it cleanly.
   const dropInDescriptor = { ...descriptor };
   delete dropInDescriptor.installerTargets;
+  delete dropInDescriptor.tooling;
 
   const descriptorPayload = `${JSON.stringify(dropInDescriptor, null, 2)}\n`;
   if (Buffer.byteLength(descriptorPayload, 'utf8') > MAX_DESCRIPTOR_BYTES) {

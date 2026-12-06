@@ -698,6 +698,50 @@ test('crew-persona.json matches §4.5 schema and install-all.js registers storyt
     format: 'csv',
     harnesses: ['claude', 'codex', 'copilot', 'grok', 'antigravity', 'gemini', 'pi', 'opencode', 'cursor'],
   });
+  assert.deepEqual(manifest.tooling, {
+    engine: 'engine/copy-seo-lint.js',
+    engines: [
+      'engine/copy-seo-lint.js',
+      'engine/claim-parity.js',
+      'engine/attribution-lint.js',
+    ],
+    toolInstaller: 'scripts/install-tools.js',
+    connectors: 'connectors/templates.json',
+    datasets: [
+      'schema-org-vocab',
+      'storyteller-anti-slop-banlist',
+      'storyteller-positioning-frameworks',
+    ],
+    foundryBuiltins: ['copy_readability_slop_lint'],
+  });
+  const realRoot = fs.realpathSync(ROOT);
+  const toolingRelPaths = [
+    manifest.tooling.engine,
+    ...manifest.tooling.engines,
+    manifest.tooling.toolInstaller,
+    manifest.tooling.connectors,
+  ];
+  for (const rel of toolingRelPaths) {
+    assert.equal(typeof rel, 'string', `tooling path must be a string: ${rel}`);
+    assert.equal(rel.startsWith('/'), false, `tooling path must be relative: ${rel}`);
+    assert.equal(rel.includes('\\'), false, `tooling path must use POSIX separators: ${rel}`);
+    assert.equal(path.isAbsolute(rel), false, `tooling path must not be absolute: ${rel}`);
+    assert.equal(
+      rel.split('/').some((seg) => !seg || seg === '.' || seg === '..'),
+      false,
+      `tooling path must not contain empty/./.. segments: ${rel}`
+    );
+    const abs = path.resolve(ROOT, rel);
+    const st = fs.lstatSync(abs);
+    assert.equal(st.isSymbolicLink(), false, `tooling path must not be a symlink: ${rel}`);
+    assert.equal(st.isFile(), true, `tooling path must resolve to an existing file: ${rel}`);
+    const realTarget = fs.realpathSync(abs);
+    const relFromRoot = path.relative(realRoot, realTarget);
+    assert.ok(
+      relFromRoot && !relFromRoot.startsWith('..') && !path.isAbsolute(relFromRoot),
+      `tooling path must remain contained inside repo root: ${rel}`
+    );
+  }
   assert.deepEqual([...manifest.skills].sort(), skillDirs);
   assert.ok(installer.SYNC_ITEMS.includes('crew-persona.json'));
 
@@ -733,11 +777,19 @@ test('crew-persona.json matches §4.5 schema and install-all.js registers storyt
     false,
     'drop-in registry descriptor must strip installerTargets for Rust #[serde(deny_unknown_fields)]'
   );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(writtenManifest, 'tooling'),
+    false,
+    'drop-in registry descriptor must strip tooling for Rust #[serde(deny_unknown_fields)]'
+  );
   const expectedDropIn = { ...manifest };
   delete expectedDropIn.installerTargets;
+  delete expectedDropIn.tooling;
   assert.deepEqual(writtenManifest, expectedDropIn);
-  // Repo crew-persona.json keeps installerTargets intact
-  assert.ok(JSON.parse(readText('crew-persona.json')).installerTargets);
+  // Repo crew-persona.json keeps installerTargets and tooling intact
+  const repoManifestAfter = JSON.parse(readText('crew-persona.json'));
+  assert.ok(repoManifestAfter.installerTargets);
+  assert.ok(repoManifestAfter.tooling);
   // Sibling descriptor left completely untouched
   assert.equal(fs.readFileSync(siblingPath, 'utf8'), siblingContent);
 
@@ -752,7 +804,7 @@ test('crew-persona.json matches §4.5 schema and install-all.js registers storyt
   assert.equal(parsedLine.storeFile, '.storyteller.json');
   assert.equal(parsedLine.pipelinePriority, 80);
 
-  // 3. Invalid crew-persona.json fails closed
+  // 3. Invalid crew-persona.json fails closed (including unsafe tooling paths)
   const badRoot = makeTempDir('storyteller-bad-manifest-');
   t.after(() => fs.rmSync(badRoot, { recursive: true, force: true }));
   fs.writeFileSync(
@@ -764,6 +816,24 @@ test('crew-persona.json matches §4.5 schema and install-all.js registers storyt
     () => installer.registerPersonaPresence({ env, dryRun: true, root: badRoot }),
     /Invalid crew-persona\.json/
   );
+
+  for (const badTooling of [
+    { ...manifest.tooling, engine: '../escape.js' },
+    { ...manifest.tooling, connectors: '/opt/evil.json' },
+    { ...manifest.tooling, engines: ['engine/copy-seo-lint.js', 'engine/../../evil.js'] },
+    { ...manifest.tooling, datasets: ['../bad'] },
+    'not-an-object',
+  ]) {
+    fs.writeFileSync(
+      path.join(badRoot, 'crew-persona.json'),
+      JSON.stringify({ ...manifest, tooling: badTooling }),
+      'utf8'
+    );
+    assert.throws(
+      () => installer.registerPersonaPresence({ env, dryRun: true, root: badRoot }),
+      /Invalid crew-persona\.json/
+    );
+  }
 });
 
 test('install-all.js --harness/--harnesses selective targeting validates strictly, isolates mutations, strips drop-in installerTargets, and formats all 9 labels cleanly', (t) => {
@@ -929,11 +999,12 @@ test('install-all.js --harness/--harnesses selective targeting validates strictl
   assert.equal(fs.existsSync(path.join(cursorRoot, 'plugins', 'storyteller')), false);
   assert.equal(fs.readFileSync(cursorHooksPath, 'utf8'), cursorHooksOrig);
 
-  // Drop-in registry descriptor stripped installerTargets while repo manifest kept it
+  // Drop-in registry descriptor stripped installerTargets and tooling while repo manifest kept both
   const dropInPath = path.join(crewDir, 'registry', 'personas', 'storyteller.json');
   assert.equal(fs.existsSync(dropInPath), true);
   const dropIn = JSON.parse(fs.readFileSync(dropInPath, 'utf8'));
   assert.equal(Object.prototype.hasOwnProperty.call(dropIn, 'installerTargets'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(dropIn, 'tooling'), false);
   assert.equal(dropIn.id, 'storyteller');
 
   // 6. Repeatable + CSV --harness / --harnesses with --json targets ONLY pi, opencode, cursor

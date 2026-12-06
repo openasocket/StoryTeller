@@ -41,5 +41,23 @@
     "flag": "--harness",
     "format": "csv",
     "harnesses": ["claude", "codex", "copilot", "grok", "antigravity", "gemini", "pi", "opencode", "cursor"]
+  },
+  "tooling": {
+    "engine": "engine/copy-seo-lint.js",
+    "engines": [
+      "engine/copy-seo-lint.js",
+      "engine/claim-parity.js",
+      "engine/attribution-lint.js"
+    ],
+    "toolInstaller": "scripts/install-tools.js",
+    "connectors": "connectors/templates.json",
+    "datasets": [
+      "schema-org-vocab",
+      "storyteller-anti-slop-banlist",
+      "storyteller-positioning-frameworks"
+    ],
+    "foundryBuiltins": [
+      "copy_readability_slop_lint"
+    ]
   }
 }
