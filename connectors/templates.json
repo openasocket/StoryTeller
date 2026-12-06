@@ -1,0 +1,236 @@
+{
+  "schemaVersion": "1.0.0",
+  "contract": "crew-mcp-connectors-v1",
+  "defaultMaxResponseBytes": 8192,
+  "hardMaxResponseBytes": 16384,
+  "untrustedWrapperTag": "untrusted_external_human_data",
+  "connectors": [
+    {
+      "id": "google-search-console",
+      "name": "Google Search Console (Read-Only)",
+      "description": "Read-only search performance, sitemap inventory, and URL inspection metrics for SEO/AEO attribution.",
+      "owningPersonas": [
+        "storyteller"
+      ],
+      "accessMode": "read-only",
+      "authMode": "env-var-only",
+      "requiredEnvVars": [
+        "GSC_SITE_URL"
+      ],
+      "authEnvVarOneOf": [
+        "GSC_OAUTH_ACCESS_TOKEN",
+        "GSC_SERVICE_ACCOUNT_JSON_PATH"
+      ],
+      "optionalEnvVars": [],
+      "readOnlyToolsAllowlist": [
+        "searchanalytics.query",
+        "sitemaps.list",
+        "urlInspection.inspect"
+      ],
+      "allowedHttpMethods": [
+        "GET",
+        "POST"
+      ],
+      "readOnlyEndpoints": [
+        {
+          "tool": "searchanalytics.query",
+          "method": "POST",
+          "path": "/webmasters/v3/sites/{siteUrl}/searchAnalytics/query",
+          "readOnlyQuery": true
+        },
+        {
+          "tool": "sitemaps.list",
+          "method": "GET",
+          "path": "/webmasters/v3/sites/{siteUrl}/sitemaps",
+          "readOnlyQuery": true
+        },
+        {
+          "tool": "urlInspection.inspect",
+          "method": "POST",
+          "path": "/v1/urlInspection/index:inspect",
+          "readOnlyQuery": true
+        }
+      ],
+      "enclaveAllowed": false,
+      "maxResponseBytes": 8192,
+      "mcpServerTemplate": {
+        "transport": "stdio",
+        "readOnly": true,
+        "envVars": [
+          "GSC_SITE_URL",
+          "GSC_OAUTH_ACCESS_TOKEN",
+          "GSC_SERVICE_ACCOUNT_JSON_PATH"
+        ]
+      }
+    },
+    {
+      "id": "posthog",
+      "name": "PostHog Analytics (Read-Only)",
+      "description": "Read-only HogQL queries, insights, funnels, and event lists for Gate 3 attribution verification.",
+      "owningPersonas": [
+        "storyteller",
+        "measureup"
+      ],
+      "accessMode": "read-only",
+      "authMode": "env-var-only",
+      "requiredEnvVars": [
+        "POSTHOG_PERSONAL_API_KEY",
+        "POSTHOG_PROJECT_ID"
+      ],
+      "authEnvVarOneOf": [],
+      "optionalEnvVars": [
+        "POSTHOG_HOST"
+      ],
+      "readOnlyToolsAllowlist": [
+        "query.hogql",
+        "insights.list",
+        "funnels.read",
+        "events.list"
+      ],
+      "allowedHttpMethods": [
+        "GET",
+        "POST"
+      ],
+      "readOnlyEndpoints": [
+        {
+          "tool": "query.hogql",
+          "method": "POST",
+          "path": "/api/projects/{projectId}/query/",
+          "readOnlyQuery": true
+        },
+        {
+          "tool": "insights.list",
+          "method": "GET",
+          "path": "/api/projects/{projectId}/insights/",
+          "readOnlyQuery": true
+        },
+        {
+          "tool": "funnels.read",
+          "method": "POST",
+          "path": "/api/projects/{projectId}/insights/funnel/",
+          "readOnlyQuery": true
+        },
+        {
+          "tool": "events.list",
+          "method": "GET",
+          "path": "/api/projects/{projectId}/events/",
+          "readOnlyQuery": true
+        }
+      ],
+      "enclaveAllowed": false,
+      "maxResponseBytes": 8192,
+      "mcpServerTemplate": {
+        "transport": "stdio",
+        "readOnly": true,
+        "envVars": [
+          "POSTHOG_PERSONAL_API_KEY",
+          "POSTHOG_PROJECT_ID",
+          "POSTHOG_HOST"
+        ]
+      }
+    },
+    {
+      "id": "plausible",
+      "name": "Plausible Analytics (Read-Only)",
+      "description": "Read-only aggregate, timeseries, and breakdown metrics for privacy-friendly campaign attribution.",
+      "owningPersonas": [
+        "storyteller",
+        "measureup"
+      ],
+      "accessMode": "read-only",
+      "authMode": "env-var-only",
+      "requiredEnvVars": [
+        "PLAUSIBLE_API_KEY",
+        "PLAUSIBLE_SITE_ID"
+      ],
+      "authEnvVarOneOf": [],
+      "optionalEnvVars": [
+        "PLAUSIBLE_HOST"
+      ],
+      "readOnlyToolsAllowlist": [
+        "stats.aggregate",
+        "stats.timeseries",
+        "stats.breakdown"
+      ],
+      "allowedHttpMethods": [
+        "GET"
+      ],
+      "readOnlyEndpoints": [
+        {
+          "tool": "stats.aggregate",
+          "method": "GET",
+          "path": "/api/v1/stats/aggregate",
+          "readOnlyQuery": true
+        },
+        {
+          "tool": "stats.timeseries",
+          "method": "GET",
+          "path": "/api/v1/stats/timeseries",
+          "readOnlyQuery": true
+        },
+        {
+          "tool": "stats.breakdown",
+          "method": "GET",
+          "path": "/api/v1/stats/breakdown",
+          "readOnlyQuery": true
+        }
+      ],
+      "enclaveAllowed": false,
+      "maxResponseBytes": 8192,
+      "mcpServerTemplate": {
+        "transport": "stdio",
+        "readOnly": true,
+        "envVars": [
+          "PLAUSIBLE_API_KEY",
+          "PLAUSIBLE_SITE_ID",
+          "PLAUSIBLE_HOST"
+        ]
+      }
+    },
+    {
+      "id": "wayback-cdx",
+      "name": "Wayback Machine CDX API (Public Read-Only)",
+      "description": "Public read-only snapshot index and deterministic competitor messaging diffs with strict SSRF defense.",
+      "owningPersonas": [
+        "storyteller"
+      ],
+      "accessMode": "read-only",
+      "authMode": "public-readonly",
+      "requiredEnvVars": [],
+      "authEnvVarOneOf": [],
+      "optionalEnvVars": [
+        "WAYBACK_USER_AGENT"
+      ],
+      "readOnlyToolsAllowlist": [
+        "cdx.snapshots",
+        "cdx.messaging_diff"
+      ],
+      "allowedHttpMethods": [
+        "GET"
+      ],
+      "readOnlyEndpoints": [
+        {
+          "tool": "cdx.snapshots",
+          "method": "GET",
+          "path": "https://web.archive.org/cdx/search/cdx",
+          "readOnlyQuery": true
+        },
+        {
+          "tool": "cdx.messaging_diff",
+          "method": "GET",
+          "path": "https://web.archive.org/web/{timestamp}id_/{url}",
+          "readOnlyQuery": true
+        }
+      ],
+      "enclaveAllowed": false,
+      "maxResponseBytes": 8192,
+      "mcpServerTemplate": {
+        "transport": "stdio",
+        "readOnly": true,
+        "envVars": [
+          "WAYBACK_USER_AGENT"
+        ]
+      }
+    }
+  ]
+}
