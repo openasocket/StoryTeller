@@ -18,7 +18,8 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { getHomeDir } = require('../lib/fs-safe');
+const { assertNoAncestorSymlinks, getHomeDir } = require('../lib/fs-safe');
+const { findSecret } = require('../hooks/guard');
 const { findExecutableOnPath } = require('../hooks/tooling');
 const {
   MAX_DATASET_OUTPUT_BYTES,
@@ -28,6 +29,8 @@ const {
 } = require('../engine/datasets');
 
 const MAX_OUTPUT_BYTES = MAX_DATASET_OUTPUT_BYTES; // 8192
+const MAX_INSTALL_BUFFER_BYTES = 10 * 1024 * 1024; // 10 MiB bounded capture
+const MAX_STDERR_BYTES = 1024;
 const SAFE_BINARY_NAME_RE = /^[A-Za-z0-9._-]+$/;
 const SAFE_WIN_PATHEXT = Object.freeze(new Set(['.exe', '.cmd', '.bat']));
 const CONTROL_CHAR_RE = /[\r\n\0]/;
@@ -55,9 +58,87 @@ const SCRUBBED_ENV_KEYS = Object.freeze(
     'CDPATH',
     'ZDOTDIR',
     'GIT_SSH_COMMAND',
+    'GIT_SSH',
     'GIT_EXEC_PATH',
     'GIT_CONFIG_PARAMETERS',
     'GIT_CONFIG_COUNT',
+    'GIT_CONFIG_GLOBAL',
+    'GIT_ASKPASS',
+    'SSH_ASKPASS',
+    'SUDO_ASKPASS',
+    'NPM_CONFIG_SCRIPT_SHELL',
+    'CARGO_BUILD_RUSTC_WRAPPER',
+    'RUSTC_WRAPPER',
+    'RUSTC',
+  ])
+);
+
+const ALLOWED_INSTALLER_ENV_KEYS = Object.freeze(
+  new Set([
+    'PATH',
+    'HOME',
+    'USERPROFILE',
+    'HOMEDRIVE',
+    'HOMEPATH',
+    'XDG_CONFIG_HOME',
+    'XDG_CACHE_HOME',
+    'XDG_DATA_HOME',
+    'CREW_CONFIG_DIR',
+    'TMPDIR',
+    'TEMP',
+    'TMP',
+    'LANG',
+    'TERM',
+    'NO_COLOR',
+    'COLORTERM',
+    'TZ',
+    'USER',
+    'LOGNAME',
+    'SHELL',
+    'SYSTEMROOT',
+    'COMSPEC',
+    'PATHEXT',
+    'WINDIR',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'PROGRAMFILES',
+    'PROGRAMFILES(X86)',
+    'COMMONPROGRAMFILES',
+    'GIT_CONFIG_NOSYSTEM',
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'NO_PROXY',
+    'ALL_PROXY',
+    'SSL_CERT_FILE',
+    'SSL_CERT_DIR',
+    'CARGO_HOME',
+    'RUSTUP_HOME',
+    'NPM_CONFIG_PREFIX',
+    'NPM_CONFIG_CACHE',
+    'NPM_CONFIG_REGISTRY',
+    'HOMEBREW_PREFIX',
+    'HOMEBREW_CELLAR',
+    'HOMEBREW_REPOSITORY',
+    'HOMEBREW_NO_AUTO_UPDATE',
+    'HOMEBREW_NO_ANALYTICS',
+    'SCOOP',
+    'SCOOP_GLOBAL',
+    'CHOCOLATEYINSTALL',
+    'DEBIAN_FRONTEND',
+  ])
+);
+
+const CANONICAL_UPPER_ENV_KEYS = Object.freeze(
+  new Set([
+    'PATH',
+    'PATHEXT',
+    'SYSTEMROOT',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'USERPROFILE',
+    'HOME',
+    'GIT_CONFIG_NOSYSTEM',
+    'NPM_CONFIG_PREFIX',
   ])
 );
 
@@ -236,9 +317,23 @@ function filterWindowsPathext(rawPathext) {
   return parsed.length > 0 ? parsed : ['.exe', '.cmd', '.bat'];
 }
 
+function getEnvValue(env, targetKey) {
+  if (!env || typeof env !== 'object') return undefined;
+  if (Object.prototype.hasOwnProperty.call(env, targetKey) && env[targetKey] !== undefined) {
+    return env[targetKey];
+  }
+  const upper = String(targetKey).toUpperCase();
+  for (const [k, v] of Object.entries(env)) {
+    if (v !== undefined && k.toUpperCase() === upper) {
+      return v;
+    }
+  }
+  return undefined;
+}
+
 /**
- * Strip dynamic linker, runtime injection, shell init, and git command hook variables
- * before spawning any package manager or child process.
+ * Strip dynamic linker, runtime injection, shell init, package-manager hooks, and
+ * ambient secrets before spawning any package manager or child process.
  */
 function scrubChildEnv(env = process.env) {
   const source = env && typeof env === 'object' ? env : {};
@@ -246,8 +341,18 @@ function scrubChildEnv(env = process.env) {
   for (const [key, val] of Object.entries(source)) {
     if (val === undefined || val === null) continue;
     const upper = key.toUpperCase();
-    if (SCRUBBED_ENV_KEYS.has(upper) || upper.startsWith('DYLD_')) continue;
-    clean[key] = String(val);
+    if (SCRUBBED_ENV_KEYS.has(upper) || upper.startsWith('DYLD_') || upper.startsWith('LD_')) {
+      continue;
+    }
+    if (!ALLOWED_INSTALLER_ENV_KEYS.has(upper) && !upper.startsWith('LC_')) {
+      continue;
+    }
+    const strVal = String(val);
+    if (findSecret(strVal, 'full')) {
+      continue;
+    }
+    const outKey = CANONICAL_UPPER_ENV_KEYS.has(upper) ? upper : key;
+    clean[outKey] = strVal;
   }
   clean.GIT_CONFIG_NOSYSTEM = '1';
   return clean;
@@ -256,9 +361,10 @@ function scrubChildEnv(env = process.env) {
 function getDefaultExtraDirs(platform, env = process.env) {
   const home = getHomeDir(env);
   if (platform === 'win32') {
+    const rawAppData = getEnvValue(env, 'APPDATA');
     const appData =
-      env && typeof env.APPDATA === 'string' && env.APPDATA.trim()
-        ? env.APPDATA.trim()
+      typeof rawAppData === 'string' && rawAppData.trim()
+        ? rawAppData.trim()
         : path.join(home, 'AppData', 'Roaming');
     return [
       path.join(home, 'scoop', 'shims'),
@@ -290,24 +396,29 @@ function findExecutable(binName, env = process.env, options = {}) {
   const isWin = platform === 'win32';
   const sep = isWin ? ';' : ':';
   const includeDefaultDirs = options.includeDefaultDirs !== false;
+  const customExts = Array.isArray(options.exts) && options.exts.length > 0 ? options.exts : null;
+  const rawPath = String(getEnvValue(safeEnv, 'PATH') || '');
 
-  if (platform === process.platform) {
-    const onPath = findExecutableOnPath(binName, safeEnv);
+  if (platform === process.platform && !customExts) {
+    const normalizedEnv = { ...safeEnv, PATH: rawPath };
+    const onPath = findExecutableOnPath(binName, normalizedEnv);
     if (onPath) return onPath;
     if (!includeDefaultDirs) return null;
     const extraDirs = getDefaultExtraDirs(platform, safeEnv);
     return findExecutableOnPath(binName, {
-      ...safeEnv,
+      ...normalizedEnv,
       PATH: extraDirs.join(sep),
     });
   }
 
-  const rawDirs = String((safeEnv && safeEnv.PATH) || '')
-    .split(sep)
-    .filter(Boolean);
+  const rawDirs = rawPath.split(sep).filter(Boolean);
   const extraDirs = includeDefaultDirs ? getDefaultExtraDirs(platform, safeEnv) : [];
   const dirs = [...new Set([...rawDirs, ...extraDirs])];
-  const exts = isWin ? filterWindowsPathext(safeEnv && safeEnv.PATHEXT) : [''];
+  const exts = customExts
+    ? customExts
+    : isWin
+      ? filterWindowsPathext(getEnvValue(safeEnv, 'PATHEXT'))
+      : [''];
 
   for (const dir of dirs) {
     for (const ext of exts) {
@@ -366,6 +477,14 @@ function normalizePlatform(rawPlatform) {
 
 function selectTargetTools({ tools = [], categories = [] } = {}) {
   const allIds = Object.keys(TOOL_CATALOG);
+  for (const cat of categories) {
+    if (!VALID_CATEGORIES.has(cat)) {
+      throw createCliError(
+        `Unknown category "${cat}". Valid categories: links, seo-perf, data, markup, core, optional, all`,
+        2
+      );
+    }
+  }
   if (tools.length > 0) {
     const unknown = tools.filter((id) => !Object.prototype.hasOwnProperty.call(TOOL_CATALOG, id));
     if (unknown.length > 0) {
@@ -380,15 +499,6 @@ function selectTargetTools({ tools = [], categories = [] } = {}) {
     return allIds;
   }
 
-  for (const cat of categories) {
-    if (!VALID_CATEGORIES.has(cat)) {
-      throw createCliError(
-        `Unknown category "${cat}". Valid categories: links, seo-perf, data, markup, core, optional, all`,
-        2
-      );
-    }
-  }
-
   const wanted = new Set(categories);
   return allIds.filter((id) => {
     const spec = TOOL_CATALOG[id];
@@ -400,14 +510,18 @@ function selectTargetTools({ tools = [], categories = [] } = {}) {
 }
 
 function resolveNpmUserPrefix(env = process.env, explicitPrefix = null) {
+  const envPrefix = getEnvValue(env, 'NPM_CONFIG_PREFIX');
   const candidate =
     typeof explicitPrefix === 'string' && explicitPrefix.trim()
       ? explicitPrefix.trim()
-      : env && typeof env.NPM_CONFIG_PREFIX === 'string' && env.NPM_CONFIG_PREFIX.trim()
-        ? env.NPM_CONFIG_PREFIX.trim()
+      : typeof envPrefix === 'string' && envPrefix.trim()
+        ? envPrefix.trim()
         : path.join(getHomeDir(env), '.local');
-  if (!candidate || CONTROL_CHAR_RE.test(candidate)) {
-    throw createCliError('Invalid npm prefix path: control characters rejected', 2);
+  if (!candidate || CONTROL_CHAR_RE.test(candidate) || candidate.startsWith('-')) {
+    throw createCliError(
+      'Invalid npm prefix path: control characters or leading dash rejected',
+      2
+    );
   }
   return candidate;
 }
@@ -446,11 +560,12 @@ function resolveInstallCommand(
 
     let finalArgs = [...strat.args];
     let note = strat.note || null;
+    const rawNpmPrefix = getEnvValue(env, 'NPM_CONFIG_PREFIX');
     if (
       strat.manager === 'npm' &&
       strat.userPrefixAware &&
       plat !== 'win32' &&
-      (noSudo || npmPrefix || (env && typeof env.NPM_CONFIG_PREFIX === 'string' && env.NPM_CONFIG_PREFIX.trim()))
+      (noSudo || npmPrefix || (typeof rawNpmPrefix === 'string' && rawNpmPrefix.trim()))
     ) {
       const prefix = resolveNpmUserPrefix(env, npmPrefix);
       const pkgName = finalArgs[finalArgs.length - 1];
@@ -549,8 +664,9 @@ function buildInstallPlan(options = {}) {
   };
 }
 
-function isNonSymlinkRegularFile(filePath) {
+function isSafeNonSymlinkRegularFile(filePath) {
   try {
+    assertNoAncestorSymlinks(filePath, 'Windows sibling .ps1');
     const st = fs.lstatSync(filePath);
     return !st.isSymbolicLink() && st.isFile();
   } catch {
@@ -559,9 +675,9 @@ function isNonSymlinkRegularFile(filePath) {
 }
 
 /**
- * On Windows, prefer executing a sibling `.ps1` script directly via `pwsh`/`powershell`
- * with `shell: false` instead of invoking `.cmd`/`.bat` shims (avoids `cmd.exe /c` injection
- * and Node CVE-2024-27980 `EINVAL` when `shell: false`).
+ * On Windows, prefer executing a verified non-symlink sibling `.ps1` script directly via
+ * `pwsh.exe`/`powershell.exe` with `shell: false`, and fail closed if no safe sibling `.ps1`
+ * exists (avoids `cmd.exe /c` injection and Node CVE-2024-27980 BatBadBut).
  */
 function resolveWindowsSafeInvocation(binary, args = [], env = process.env, options = {}) {
   const platform = options.platform || process.platform;
@@ -577,25 +693,43 @@ function resolveWindowsSafeInvocation(binary, args = [], env = process.env, opti
   const hasSiblingPs1 =
     typeof options.existsSync === 'function'
       ? Boolean(options.existsSync(siblingPs1))
-      : isNonSymlinkRegularFile(siblingPs1);
-  if (hasSiblingPs1) {
-    const pwsh =
-      findExecutable('pwsh', env, {
-        platform,
-        includeDefaultDirs: options.includeDefaultDirs,
-      }) ||
-      findExecutable('powershell', env, {
-        platform,
-        includeDefaultDirs: options.includeDefaultDirs,
-      }) ||
-      'powershell.exe';
-    return {
-      binary: pwsh,
-      args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', siblingPs1, ...safeArgs],
-      wrappedPs1: true,
-    };
+      : isSafeNonSymlinkRegularFile(siblingPs1);
+  if (!hasSiblingPs1) {
+    throw createCliError(
+      `Refusing unsafe Windows .cmd/.bat shim without verified non-symlink sibling .ps1: ${binary}`,
+      2
+    );
   }
-  return { binary, args: safeArgs, wrappedPs1: false };
+  const rawSystemRoot = getEnvValue(env, 'SYSTEMROOT');
+  const systemRoot =
+    typeof rawSystemRoot === 'string' && rawSystemRoot.trim() && !CONTROL_CHAR_RE.test(rawSystemRoot)
+      ? rawSystemRoot.trim()
+      : 'C:\\Windows';
+  const pwsh =
+    findExecutable('pwsh', env, {
+      platform,
+      exts: ['.exe'],
+      includeDefaultDirs: options.includeDefaultDirs,
+    }) ||
+    findExecutable('powershell', env, {
+      platform,
+      exts: ['.exe'],
+      includeDefaultDirs: options.includeDefaultDirs,
+    }) ||
+    path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  return {
+    binary: pwsh,
+    args: [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      siblingPs1,
+      ...safeArgs,
+    ],
+    wrappedPs1: true,
+  };
 }
 
 function byteLengthJson(obj) {
@@ -603,7 +737,7 @@ function byteLengthJson(obj) {
 }
 
 function compactInstallReport(report, maxBytes = MAX_OUTPUT_BYTES) {
-  const cap = Math.max(512, Number(maxBytes) || MAX_OUTPUT_BYTES);
+  const cap = Math.min(MAX_OUTPUT_BYTES, Math.max(512, Number(maxBytes) || MAX_OUTPUT_BYTES));
   const scrubbed = scrubSecretsInValue(report).value;
   if (byteLengthJson(scrubbed) <= cap) {
     return scrubbed;
@@ -678,6 +812,7 @@ function executeInstallPlan(plan, options = {}) {
       env,
       encoding: 'utf8',
       timeout: timeoutMs,
+      maxBuffer: MAX_INSTALL_BUFFER_BYTES,
       shell: false,
       windowsHide: true,
       stdio: options.inheritStdio ? 'inherit' : ['ignore', 'pipe', 'pipe'],
@@ -686,14 +821,14 @@ function executeInstallPlan(plan, options = {}) {
     const rawErr = res.error
       ? res.error.message
       : !ok
-        ? String(res.stderr || res.stdout || '').trim().slice(0, 400)
+        ? String(res.stderr || res.stdout || '').trim()
         : null;
     const rec = {
       ...item,
       status: ok ? 'installed' : 'failed',
       ok,
       exitCode: typeof res.status === 'number' ? res.status : -1,
-      error: rawErr ? scrubSecretsInString(rawErr).text : null,
+      error: rawErr ? truncateUtf8String(scrubSecretsInString(rawErr).text, 400) : null,
     };
     results.push(rec);
     if (onProgress) onProgress(rec);
@@ -822,7 +957,8 @@ function main(argv = process.argv.slice(2), options = {}) {
     opts = parseCliArgs(argv);
   } catch (err) {
     const code = err && Number.isInteger(err.exitCode) ? err.exitCode : 2;
-    process.stderr.write(`[storyteller-install-tools] ${scrubSecretsInString(err.message).text}\n`);
+    const safeErr = truncateUtf8String(scrubSecretsInString(err.message).text, MAX_STDERR_BYTES);
+    process.stderr.write(`[storyteller-install-tools] ${safeErr}\n`);
     return code;
   }
 
@@ -850,7 +986,8 @@ function main(argv = process.argv.slice(2), options = {}) {
     });
   } catch (err) {
     const code = err && Number.isInteger(err.exitCode) ? err.exitCode : 2;
-    process.stderr.write(`[storyteller-install-tools] ${scrubSecretsInString(err.message).text}\n`);
+    const safeErr = truncateUtf8String(scrubSecretsInString(err.message).text, MAX_STDERR_BYTES);
+    process.stderr.write(`[storyteller-install-tools] ${safeErr}\n`);
     return code;
   }
 
@@ -860,37 +997,48 @@ function main(argv = process.argv.slice(2), options = {}) {
     );
   }
 
-  const report = executeInstallPlan(plan, {
-    env,
-    dryRun: opts.dryRun,
-    failFast: opts.failFast,
-    inheritStdio: !opts.json && !opts.dryRun,
-    onProgress: (rec) => {
-      if (opts.json) return;
-      const tier = rec.core ? 'core' : 'optional';
-      if (rec.status === 'skipped-installed') {
-        process.stdout.write(
-          `  [ok]      ${rec.id.padEnd(14)} (${rec.category.padEnd(8)} / ${tier.padEnd(8)}) already installed at ${rec.installedPath}\n`
-        );
-      } else if (rec.status === 'would-install') {
-        process.stdout.write(
-          `  [plan]    ${rec.id.padEnd(14)} (${rec.category.padEnd(8)} / ${tier.padEnd(8)}) -> ${rec.command}\n`
-        );
-      } else if (rec.status === 'installed') {
-        process.stdout.write(
-          `  [added]   ${rec.id.padEnd(14)} (${rec.category.padEnd(8)} / ${tier.padEnd(8)}) installed via ${rec.manager}\n`
-        );
-      } else if (rec.status === 'manual-required') {
-        process.stdout.write(
-          `  [manual]  ${rec.id.padEnd(14)} (${rec.category.padEnd(8)} / ${tier.padEnd(8)}) ${rec.note}\n`
-        );
-      } else {
-        process.stdout.write(
-          `  [failed]  ${rec.id.padEnd(14)} (${rec.category.padEnd(8)} / ${tier.padEnd(8)}) ${rec.command} -> ${rec.error || `exit ${rec.exitCode}`}\n`
-        );
-      }
-    },
-  });
+  let report;
+  try {
+    report = executeInstallPlan(plan, {
+      env,
+      dryRun: opts.dryRun,
+      failFast: opts.failFast,
+      inheritStdio: !opts.json && !opts.dryRun,
+      onProgress: (rec) => {
+        if (opts.json) return;
+        const tier = rec.core ? 'core' : 'optional';
+        if (rec.status === 'skipped-installed') {
+          process.stdout.write(
+            `  [ok]      ${rec.id.padEnd(14)} (${rec.category.padEnd(8)} / ${tier.padEnd(8)}) already installed at ${rec.installedPath}\n`
+          );
+        } else if (rec.status === 'would-install') {
+          process.stdout.write(
+            `  [plan]    ${rec.id.padEnd(14)} (${rec.category.padEnd(8)} / ${tier.padEnd(8)}) -> ${rec.command}\n`
+          );
+        } else if (rec.status === 'installed') {
+          process.stdout.write(
+            `  [added]   ${rec.id.padEnd(14)} (${rec.category.padEnd(8)} / ${tier.padEnd(8)}) installed via ${rec.manager}\n`
+          );
+        } else if (rec.status === 'manual-required') {
+          process.stdout.write(
+            `  [manual]  ${rec.id.padEnd(14)} (${rec.category.padEnd(8)} / ${tier.padEnd(8)}) ${rec.note}\n`
+          );
+        } else {
+          process.stdout.write(
+            `  [failed]  ${rec.id.padEnd(14)} (${rec.category.padEnd(8)} / ${tier.padEnd(8)}) ${rec.command} -> ${rec.error || `exit ${rec.exitCode}`}\n`
+          );
+        }
+      },
+    });
+  } catch (err) {
+    const code = err && Number.isInteger(err.exitCode) ? err.exitCode : 1;
+    const safeErr = truncateUtf8String(
+      scrubSecretsInString(err && err.message ? err.message : String(err)).text,
+      MAX_STDERR_BYTES
+    );
+    process.stderr.write(`[storyteller-install-tools] ${safeErr}\n`);
+    return code;
+  }
 
   if (opts.json) {
     const compact = compactInstallReport(report, MAX_OUTPUT_BYTES - 1);

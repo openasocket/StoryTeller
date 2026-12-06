@@ -381,7 +381,7 @@ test('resolveWindowsSafeInvocation prefers non-symlink sibling .ps1 over .cmd/.b
 
   const env = makeIsolatedEnv(homeDir, { PATH: binDir, PATHEXT: '.EXE;.CMD;.BAT' });
 
-  // Regular sibling .ps1 -> wrapped via pwsh.exe -NoProfile -ExecutionPolicy Bypass -File <npm.ps1>
+  // Regular sibling .ps1 -> wrapped via pwsh.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <npm.ps1>
   const wrapped = installTools.resolveWindowsSafeInvocation(
     npmCmd,
     ['install', '-g', 'lighthouse'],
@@ -392,6 +392,7 @@ test('resolveWindowsSafeInvocation prefers non-symlink sibling .ps1 over .cmd/.b
   assert.equal(wrapped.binary, pwshExe);
   assert.deepEqual(wrapped.args, [
     '-NoProfile',
+    '-NonInteractive',
     '-ExecutionPolicy',
     'Bypass',
     '-File',
@@ -401,17 +402,57 @@ test('resolveWindowsSafeInvocation prefers non-symlink sibling .ps1 over .cmd/.b
     'lighthouse',
   ]);
 
-  // Symlinked sibling .ps1 -> refused (not wrapped)
+  // Symlinked sibling .ps1 -> fail closed with exitCode 2 (never fall back to .cmd)
   const badCmd = path.join(binDir, 'bad.cmd');
   const badPs1 = path.join(binDir, 'bad.ps1');
   fs.writeFileSync(badCmd, '@echo off\r\n', 'utf8');
   fs.symlinkSync(npmPs1, badPs1);
-  const symRes = installTools.resolveWindowsSafeInvocation(badCmd, ['--version'], env, {
-    platform: 'win32',
-    includeDefaultDirs: false,
+  assert.throws(
+    () =>
+      installTools.resolveWindowsSafeInvocation(badCmd, ['--version'], env, {
+        platform: 'win32',
+        includeDefaultDirs: false,
+      }),
+    (err) => err && err.exitCode === 2 && /Refusing unsafe Windows \.cmd\/\.bat/i.test(err.message)
+  );
+
+  // Missing sibling .ps1 -> fail closed with exitCode 2
+  const orphanCmd = path.join(binDir, 'orphan.cmd');
+  fs.writeFileSync(orphanCmd, '@echo off\r\n', 'utf8');
+  assert.throws(
+    () =>
+      installTools.resolveWindowsSafeInvocation(orphanCmd, ['--version'], env, {
+        platform: 'win32',
+        includeDefaultDirs: false,
+      }),
+    (err) => err && err.exitCode === 2
+  );
+
+  // pwsh.cmd shadowing on PATH must be ignored (only .exe or SystemRoot fallback allowed)
+  const shadowDir = path.join(homeDir, 'shadow-bin');
+  fs.mkdirSync(shadowDir, { recursive: true });
+  fs.writeFileSync(path.join(shadowDir, 'pwsh.cmd'), '@echo off\r\n', 'utf8');
+  fs.writeFileSync(path.join(shadowDir, 'powershell.bat'), '@echo off\r\n', 'utf8');
+  const shadowEnv = makeIsolatedEnv(homeDir, {
+    Path: shadowDir,
+    PATHEXT: '.CMD;.BAT;.EXE',
+    SystemRoot: 'C:\\Windows',
   });
-  assert.equal(symRes.wrappedPs1, false);
-  assert.equal(symRes.binary, badCmd);
+  const scrubbedShadow = installTools.scrubChildEnv(shadowEnv);
+  assert.equal(scrubbedShadow.PATH, shadowDir);
+  assert.equal(scrubbedShadow.SYSTEMROOT, 'C:\\Windows');
+  const fallbackWrapped = installTools.resolveWindowsSafeInvocation(
+    npmCmd,
+    ['--version'],
+    scrubbedShadow,
+    { platform: 'win32', includeDefaultDirs: false }
+  );
+  assert.equal(fallbackWrapped.wrappedPs1, true);
+  assert.equal(
+    fallbackWrapped.binary,
+    'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+  );
+  assert.ok(fallbackWrapped.args.includes('-NonInteractive'));
 
   // Non-win32 passes through untouched
   const posixRes = installTools.resolveWindowsSafeInvocation('/usr/bin/npm', ['install', '-g', 'lighthouse'], env, {
@@ -1101,4 +1142,268 @@ test('engine/cli-runner.js: caps compact summary JSON at <= 8192 bytes, scrubs s
   assert.equal(missingTool.ok, false);
   assert.equal(missingTool.status, 'tool-not-installed');
   assert.equal(missingTool.installHint, 'node scripts/install-tools.js --tools html-validate');
+});
+
+// ============================================================================
+// 9. Phase 2.4 security audit regression coverage (H1-H4, M1-M4, L1-L7)
+// ============================================================================
+
+test('Phase 2.4 security regressions: env secrets/hooks, Chrome flag hardening, enclave non-downgrade, jq -- separator, tree symlinks, and CLI fail-closed edge cases', (t) => {
+  const { homeDir, workDir } = makeTempWorkspace(t);
+  const secrets = makeSyntheticSecrets();
+
+  // 1) scrubChildEnv strips ambient secrets, package-manager/sudo/git hooks, LD_*, and deduplicates case-insensitively
+  const poisonedEnv = {
+    Path: '/usr/bin:/bin',
+    HOME: homeDir,
+    AWS_SECRET_ACCESS_KEY: secrets.aws,
+    GITHUB_TOKEN: secrets.ghp,
+    NPM_CONFIG_SCRIPT_SHELL: '/tmp/evil.sh',
+    CARGO_BUILD_RUSTC_WRAPPER: '/tmp/evil-rustc',
+    RUSTC_WRAPPER: '/tmp/evil-rustc2',
+    RUSTC: '/tmp/evil-rustc3',
+    SUDO_ASKPASS: '/tmp/evil-askpass',
+    GIT_SSH: '/tmp/evil-ssh',
+    GIT_CONFIG_GLOBAL: '/tmp/evil-gitconfig',
+    LD_CUSTOM_INJECT: '/tmp/evil.so',
+    HTTP_PROXY: `http://user:${secrets.aws}@proxy.local:8080`,
+    git_config_nosystem: '0',
+    NPM_CONFIG_PREFIX: path.join(homeDir, '.local'),
+  };
+  const cleanInstallerEnv = installTools.scrubChildEnv(poisonedEnv);
+  assert.equal(cleanInstallerEnv.PATH, '/usr/bin:/bin');
+  assert.equal(cleanInstallerEnv.GIT_CONFIG_NOSYSTEM, '1');
+  assert.equal(Object.prototype.hasOwnProperty.call(cleanInstallerEnv, 'git_config_nosystem'), false);
+  for (const stripped of [
+    'AWS_SECRET_ACCESS_KEY',
+    'GITHUB_TOKEN',
+    'NPM_CONFIG_SCRIPT_SHELL',
+    'CARGO_BUILD_RUSTC_WRAPPER',
+    'RUSTC_WRAPPER',
+    'RUSTC',
+    'SUDO_ASKPASS',
+    'GIT_SSH',
+    'GIT_CONFIG_GLOBAL',
+    'LD_CUSTOM_INJECT',
+    'HTTP_PROXY',
+  ]) {
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(cleanInstallerEnv, stripped),
+      false,
+      `install-tools scrubChildEnv must strip ${stripped}`
+    );
+  }
+  assert.equal(cleanInstallerEnv.NPM_CONFIG_PREFIX, path.join(homeDir, '.local'));
+
+  // Leading-dash NPM_CONFIG_PREFIX must fail closed
+  assert.throws(
+    () => installTools.resolveNpmUserPrefix({ NPM_CONFIG_PREFIX: '--registry=https://evil.example' }),
+    (err) => err && err.exitCode === 2
+  );
+
+  // 2) Unknown category combined with "all" or "--tools" fails closed with exit code 2
+  for (const args of [
+    ['--dry-run', '--category', 'all,bogus'],
+    ['--dry-run', '--tools', 'jq', '--category', 'bogus'],
+  ]) {
+    const res = runNodeCli(INSTALL_TOOLS_CLI, args, {
+      cwd: workDir,
+      env: makeIsolatedEnv(homeDir, { PATH: '' }),
+    });
+    assert.equal(res.status, 2, `expected exit 2 for [${args.join(' ')}], got ${res.status}`);
+    assert.match(res.stderr, /Unknown category/i);
+  }
+
+  // 3) Chrome flag case-bypass, bare override, dangerous switches, embedded URL creds, and metadata hosts fail closed
+  const unsafeFlags = [
+    '--PASSWORD-STORE=gnome',
+    '--password-store',
+    '--headless=old',
+    '--gpu-launcher=/bin/sh',
+    '--user-data-dir=/tmp/steal',
+    '--load-extension=/tmp/ext',
+    '--remote-debugging-address=0.0.0.0',
+    '--disable-web-security',
+  ];
+  for (const flag of unsafeFlags) {
+    assert.throws(
+      () =>
+        cliRunner.buildLighthouseArgs('https://example.com', '/tmp/lh.json', {
+          chromeFlags: [flag],
+        }),
+      (err) => err && err.exitCode === 2 && err.code === 'UNSAFE_FLAG',
+      `buildLighthouseArgs must reject unsafe Chrome flag: ${flag}`
+    );
+  }
+
+  // Mandatory CHROME_SAFE_FLAGS sit at the tail (last-value-wins)
+  const lhArgs = cliRunner.buildLighthouseArgs('https://example.com', '/tmp/lh.json', {
+    chromeFlags: ['--disable-gpu', '--window-size=1280,720'],
+  });
+  const flagsStr = lhArgs.find((a) => a.startsWith('--chrome-flags=')).slice('--chrome-flags='.length);
+  assert.ok(flagsStr.endsWith(cliRunner.CHROME_SAFE_FLAGS.join(' ')), `mandatory flags must be last: ${flagsStr}`);
+
+  // Invalid Lighthouse category mixed with valid fails closed
+  assert.throws(
+    () =>
+      cliRunner.buildLighthouseArgs('https://example.com', '/tmp/lh.json', {
+        categories: ['seo', 'bogus'],
+      }),
+    (err) => err && err.exitCode === 2 && err.code === 'INVALID_ARG'
+  );
+
+  // Embedded Basic Auth URLs and cloud metadata hosts fail closed
+  for (const badUrl of [
+    'https://user:pass@example.com/',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://metadata.google.internal/computeMetadata/v1/',
+  ]) {
+    assert.throws(
+      () => cliRunner.buildLighthouseArgs(badUrl, '/tmp/lh.json'),
+      (err) => err && err.exitCode === 2 && err.code === 'INVALID_URL',
+      `must reject URL: ${badUrl}`
+    );
+  }
+
+  // 4) Lighthouse staging: failed run leaves zero partial/unredacted file at --out
+  const lhFailDir = path.join(workDir, 'lh-fail');
+  fs.mkdirSync(lhFailDir, { recursive: true });
+  const lhFailed = cliRunner.runLighthouse({
+    url: 'https://example.com',
+    cwd: lhFailDir,
+    out: 'reports/out.json',
+    binary: '/fake/lighthouse',
+    env: makeIsolatedEnv(homeDir),
+    spawnFn: (_bin, args) => {
+      const staged = args.find((a) => a.startsWith('--output-path=')).slice('--output-path='.length);
+      fs.writeFileSync(staged, `{"secret":"${secrets.aws}"}`, 'utf8');
+      return { status: 1, stdout: '', stderr: `timeout api_key="${secrets.ghp}"` };
+    },
+  });
+  assert.equal(lhFailed.ok, false);
+  assert.equal(fs.existsSync(path.join(lhFailDir, 'reports/out.json')), false);
+  assert.equal(JSON.stringify(lhFailed).includes(secrets.ghp), false);
+
+  // 5) Enclave enforcement: --enclave=off/commercial/false cannot disarm regulated ledger; parent ledger & env vars enforced; corrupt ledger fails closed
+  const enclaveRoot = path.join(workDir, 'enclave-repo');
+  const enclaveSub = path.join(enclaveRoot, 'docs', 'nested');
+  fs.mkdirSync(enclaveSub, { recursive: true });
+  writeFileRel(enclaveRoot, '.storyteller.json', JSON.stringify({ enclave: 'fedramp' }));
+  for (const override of [false, 'off', 'commercial', 'false']) {
+    const eff = cliRunner.resolveEffectiveEnclave({
+      cwd: enclaveSub,
+      enclave: override,
+      env: makeIsolatedEnv(homeDir),
+    });
+    assert.equal(eff.active, true, `enclave=${String(override)} must not disarm regulated parent ledger`);
+    assert.equal(eff.id, 'fedramp');
+  }
+  const envEnclave = cliRunner.resolveEffectiveEnclave({
+    cwd: workDir,
+    env: makeIsolatedEnv(homeDir, { CREW_ENCLAVE: '1' }),
+  });
+  assert.equal(envEnclave.active, true);
+  const noNetEnclave = cliRunner.resolveEffectiveEnclave({
+    cwd: workDir,
+    env: makeIsolatedEnv(homeDir, { NO_NETWORK: '1' }),
+  });
+  assert.equal(noNetEnclave.active, true);
+
+  const corruptDir = path.join(workDir, 'corrupt-ledger');
+  fs.mkdirSync(corruptDir, { recursive: true });
+  writeFileRel(corruptDir, '.storyteller.json', '{not-valid-json');
+  assert.throws(
+    () => cliRunner.resolveEffectiveEnclave({ cwd: corruptDir, env: makeIsolatedEnv(homeDir) }),
+    (err) => err && err.exitCode === 2 && err.code === 'ENCLAVE_LEDGER_INVALID'
+  );
+
+  // 6) jq inserts `--` before filter so leading `-` filters cannot inject flags
+  const jqSafeDir = path.join(workDir, 'jq-safe');
+  writeFileRel(jqSafeDir, 'data.json', '{"a":5}\n');
+  let capturedJqArgs = null;
+  let capturedJqEnv = null;
+  const jqInjectTest = cliRunner.runJq({
+    target: 'data.json',
+    filter: '--from-file=/etc/passwd',
+    cwd: jqSafeDir,
+    binary: '/fake/jq',
+    env: makeIsolatedEnv(homeDir, { AWS_SECRET_ACCESS_KEY: secrets.aws }),
+    spawnFn: (_bin, args, opts) => {
+      capturedJqArgs = args;
+      capturedJqEnv = opts.env;
+      return { status: 0, stdout: '5\n', stderr: '' };
+    },
+  });
+  assert.equal(jqInjectTest.ok, true);
+  assert.deepEqual(capturedJqArgs.slice(0, 3), ['-c', '--', '--from-file=/etc/passwd']);
+  assert.equal(Object.prototype.hasOwnProperty.call(capturedJqEnv, 'AWS_SECRET_ACCESS_KEY'), false);
+
+  // 7) Local target containment: nested symlinks rejected, `--target .` works, protected stores & outside-cwd absolute paths rejected
+  const scanDir = path.join(workDir, 'scan-dir');
+  writeFileRel(scanDir, 'index.md', '# Clean\n');
+  let dotLycheeArgs = null;
+  const dotRes = cliRunner.runLychee({
+    target: '.',
+    cwd: scanDir,
+    binary: '/fake/lychee',
+    env: makeIsolatedEnv(homeDir),
+    spawnFn: (_bin, args) => {
+      dotLycheeArgs = args;
+      return { status: 0, stdout: '{"total":0,"successful":0,"errors":0,"fail_map":{}}', stderr: '' };
+    },
+  });
+  assert.equal(dotRes.ok, true);
+  assert.ok(dotLycheeArgs.includes('--root-dir'));
+  assert.ok(dotLycheeArgs.includes('--'));
+
+  // Plant nested symlink inside scanDir -> must fail closed
+  const outsideFile = writeFileRel(workDir, 'outside.md', '# Outside\n');
+  fs.symlinkSync(outsideFile, path.join(scanDir, 'nested-link.md'));
+  assert.throws(
+    () => cliRunner.resolveLocalTarget('.', scanDir, { allowDir: true, env: makeIsolatedEnv(homeDir) }),
+    (err) => err && err.exitCode === 2 && err.code === 'SYMLINK_REJECTED'
+  );
+  // Absolute path outside cwd -> rejected
+  assert.throws(
+    () => cliRunner.resolveLocalTarget(outsideFile, scanDir, { allowDir: false, env: makeIsolatedEnv(homeDir) }),
+    (err) => err && err.exitCode === 2 && err.code === 'PATH_TRAVERSAL'
+  );
+  // Protected store as read target -> rejected
+  const crewStore = writeFileRel(scanDir, '.crew.json', '{}');
+  assert.throws(
+    () => cliRunner.resolveLocalTarget(crewStore, scanDir, { allowDir: false, env: makeIsolatedEnv(homeDir) }),
+    (err) => err && err.exitCode === 2 && err.code === 'PROTECTED_PATH'
+  );
+
+  // 8) CLI --out= empty, --timeout invalid, existing dir --out, .crew/ --out, and multi-byte 8192B cap
+  for (const badCliArgs of [
+    ['jq', '--input-json', '{}', '--out='],
+    ['jq', '--input-json', '{}', '--timeout=abc'],
+    ['jq', '--input-json', '{}', '--timeout=-5'],
+    ['jq', '--input-json', '{}', '--out', '.crew/flashmob/out.json'],
+  ]) {
+    const res = runNodeCli(CLI_RUNNER_CLI, badCliArgs, {
+      cwd: workDir,
+      env: makeIsolatedEnv(homeDir, { PATH: '' }),
+    });
+    assert.equal(res.status, 2, `expected exit 2 for [${badCliArgs.join(' ')}], got ${res.status}`);
+  }
+  const existingDir = path.join(workDir, 'existing-dir');
+  fs.mkdirSync(existingDir, { recursive: true });
+  assert.throws(
+    () => cliRunner.resolveOutputFile('existing-dir', workDir, makeIsolatedEnv(homeDir)),
+    (err) => err && err.exitCode === 2 && err.code === 'INVALID_PATH'
+  );
+
+  // Multi-byte UTF-8 JSON strictly <= 8192 bytes including trailing newline
+  const multibyteReport = {
+    ok: true,
+    engine: 'storyteller-cli-runner',
+    tool: 'jq',
+    status: 'completed',
+    enclave: 'commercial',
+    outputPreview: '🔥日本語🚀'.repeat(2000),
+  };
+  const cappedMulti = cliRunner.compactCliSummary(multibyteReport, MAX_COMPACT_BYTES - 1);
+  assert.ok(Buffer.byteLength(`${JSON.stringify(cappedMulti)}\n`, 'utf8') <= MAX_COMPACT_BYTES);
 });

@@ -20,11 +20,14 @@
 
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const {
+  resolveCrewConfigDir,
   assertNoAncestorSymlinks,
   assertNotSymlinkIfExists,
+  assertNoSymlinksInTree,
   readRegularFileBounded,
   parseJsonPlainObject,
   writeAtomicNoFollow,
@@ -48,9 +51,38 @@ const {
 const MAX_OUTPUT_BYTES = MAX_DATASET_OUTPUT_BYTES; // 8192
 const MAX_RAW_CAPTURE_BYTES = 10 * 1024 * 1024; // 10 MiB bounded spawn capture
 const MAX_LEDGER_BYTES = 512 * 1024;
+const MAX_STDERR_BYTES = 1024;
 const CONTROL_CHAR_RE = /[\r\n\0]/;
 const URL_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
-const SAFE_CHROME_FLAG_RE = /^--[a-zA-Z0-9][a-zA-Z0-9=._:/-]*$/;
+const WINDOW_SIZE_VALUE_RE = /^\d{2,5},\d{2,5}$/;
+const LANG_VALUE_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
+const SCALE_FACTOR_VALUE_RE = /^[1-4](?:\.[0-9]{1,2})?$/;
+
+const BLOCKED_CLOUD_METADATA_HOSTS = Object.freeze(
+  new Set([
+    '169.254.169.254',
+    '169.254.170.2',
+    'metadata.google.internal',
+    'metadata.goog',
+    'fd00:ec2::254',
+    '[fd00:ec2::254]',
+  ])
+);
+
+const ALLOWED_EXTRA_CHROME_BARE_FLAGS = Object.freeze(
+  new Set([
+    '--disable-gpu',
+    '--disable-dev-shm-usage',
+    '--disable-extensions',
+    '--disable-background-networking',
+    '--disable-default-apps',
+    '--disable-sync',
+    '--mute-audio',
+    '--no-first-run',
+    '--no-sandbox',
+    '--use-mock-keychain',
+  ])
+);
 
 const SUPPORTED_TOOLS = Object.freeze(['lychee', 'lighthouse', 'jq', 'html-validate']);
 const SUPPORTED_TOOL_SET = new Set(SUPPORTED_TOOLS);
@@ -148,7 +180,74 @@ function validateAuditUrl(rawUrl) {
       code: 'INVALID_URL',
     });
   }
+  if (parsed.username || parsed.password) {
+    throw createRunnerError('Invalid URL: embedded credentials are not allowed', {
+      exitCode: 2,
+      code: 'INVALID_URL',
+    });
+  }
+  if (BLOCKED_CLOUD_METADATA_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw createRunnerError(
+      `Invalid URL: cloud metadata host "${parsed.hostname}" is blocked`,
+      { exitCode: 2, code: 'INVALID_URL' }
+    );
+  }
   return parsed.toString();
+}
+
+function normalizeExtraChromeFlag(rawFlag) {
+  const flag = String(rawFlag || '').trim();
+  if (!flag) return null;
+  if (CONTROL_CHAR_RE.test(flag) || /\s/.test(flag) || !flag.startsWith('--')) {
+    throw createRunnerError(`Unsafe Chrome flag rejected: ${flag}`, {
+      exitCode: 2,
+      code: 'UNSAFE_FLAG',
+    });
+  }
+  const eqIdx = flag.indexOf('=');
+  const switchName = (eqIdx === -1 ? flag : flag.slice(0, eqIdx)).toLowerCase();
+  const value = eqIdx === -1 ? null : flag.slice(eqIdx + 1);
+
+  if (switchName === '--password-store') {
+    if (value !== 'basic') {
+      throw createRunnerError(
+        'Cannot override --password-store=basic on headless Chrome/Lighthouse launches',
+        { exitCode: 2, code: 'UNSAFE_FLAG' }
+      );
+    }
+    return '--password-store=basic';
+  }
+  if (switchName === '--headless') {
+    if (value !== 'new') {
+      throw createRunnerError(
+        'Cannot override --headless=new on headless Chrome/Lighthouse launches',
+        { exitCode: 2, code: 'UNSAFE_FLAG' }
+      );
+    }
+    return '--headless=new';
+  }
+  if (value === null) {
+    if (!ALLOWED_EXTRA_CHROME_BARE_FLAGS.has(switchName)) {
+      throw createRunnerError(`Unsafe Chrome flag rejected: ${flag}`, {
+        exitCode: 2,
+        code: 'UNSAFE_FLAG',
+      });
+    }
+    return switchName;
+  }
+  if (switchName === '--window-size' && WINDOW_SIZE_VALUE_RE.test(value)) {
+    return `--window-size=${value}`;
+  }
+  if (switchName === '--lang' && LANG_VALUE_RE.test(value)) {
+    return `--lang=${value}`;
+  }
+  if (switchName === '--force-device-scale-factor' && SCALE_FACTOR_VALUE_RE.test(value)) {
+    return `--force-device-scale-factor=${value}`;
+  }
+  throw createRunnerError(`Unsafe Chrome flag rejected: ${flag}`, {
+    exitCode: 2,
+    code: 'UNSAFE_FLAG',
+  });
 }
 
 /**
@@ -157,53 +256,33 @@ function validateAuditUrl(rawUrl) {
  */
 function buildLighthouseArgs(url, outPath, options = {}) {
   const safeUrl = validateAuditUrl(url);
-  if (typeof outPath !== 'string' || !outPath.trim() || CONTROL_CHAR_RE.test(outPath)) {
-    throw createRunnerError('Invalid Lighthouse output path: expected non-empty clean path', {
-      exitCode: 2,
-      code: 'INVALID_PATH',
-    });
-  }
+  assertCleanPathInput(outPath, 'Lighthouse output path');
   const cleanOutPath = outPath.trim();
 
   const extraFlags = Array.isArray(options.chromeFlags) ? options.chromeFlags : [];
-  const mergedFlags = [...CHROME_SAFE_FLAGS];
+  const mandatorySet = new Set(CHROME_SAFE_FLAGS);
+  const validatedExtras = [];
   for (const rawFlag of extraFlags) {
-    const flag = String(rawFlag || '').trim();
-    if (!flag) continue;
-    if (!SAFE_CHROME_FLAG_RE.test(flag)) {
-      throw createRunnerError(`Unsafe Chrome flag rejected: ${flag}`, {
-        exitCode: 2,
-        code: 'UNSAFE_FLAG',
-      });
-    }
-    if (flag.startsWith('--password-store=') && flag !== '--password-store=basic') {
-      throw createRunnerError(
-        'Cannot override --password-store=basic on headless Chrome/Lighthouse launches',
-        { exitCode: 2, code: 'UNSAFE_FLAG' }
-      );
-    }
-    if (!mergedFlags.includes(flag)) {
-      mergedFlags.push(flag);
+    const normalized = normalizeExtraChromeFlag(rawFlag);
+    if (!normalized) continue;
+    if (!mandatorySet.has(normalized) && !validatedExtras.includes(normalized)) {
+      validatedExtras.push(normalized);
     }
   }
-
-  // Re-assert mandatory keychain/password-store flags unconditionally
-  for (const required of CHROME_SAFE_FLAGS) {
-    if (!mergedFlags.includes(required)) {
-      mergedFlags.unshift(required);
-    }
-  }
+  // Place mandatory keychain/password-store flags LAST so Chromium last-value-wins preserves them
+  const mergedFlags = [...validatedExtras, ...CHROME_SAFE_FLAGS];
 
   const rawCategories = Array.isArray(options.categories) && options.categories.length > 0
     ? options.categories.map((c) => String(c).trim().toLowerCase()).filter(Boolean)
     : [...DEFAULT_LIGHTHOUSE_CATEGORIES];
-  const validCategories = rawCategories.filter((c) => DEFAULT_LIGHTHOUSE_CATEGORIES.includes(c));
-  if (validCategories.length === 0) {
+  const invalidCategories = rawCategories.filter((c) => !DEFAULT_LIGHTHOUSE_CATEGORIES.includes(c));
+  if (rawCategories.length === 0 || invalidCategories.length > 0) {
     throw createRunnerError(
-      `Invalid Lighthouse categories: expected subset of ${DEFAULT_LIGHTHOUSE_CATEGORIES.join(', ')}`,
+      `Invalid Lighthouse categories (${invalidCategories.join(', ') || 'empty'}): expected subset of ${DEFAULT_LIGHTHOUSE_CATEGORIES.join(', ')}`,
       { exitCode: 2, code: 'INVALID_ARG' }
     );
   }
+  const validCategories = [...new Set(rawCategories)];
 
   return [
     safeUrl,
@@ -215,40 +294,113 @@ function buildLighthouseArgs(url, outPath, options = {}) {
   ];
 }
 
-function readLedgerEnclave(cwd) {
-  try {
-    const ledgerPath = path.join(path.resolve(cwd || process.cwd()), STORYTELLER_FILE);
-    const st = assertNotSymlinkIfExists(ledgerPath, STORYTELLER_FILE);
-    if (!st || !st.isFile()) return null;
-    const raw = readRegularFileBounded(ledgerPath, MAX_LEDGER_BYTES, STORYTELLER_FILE, path.resolve(cwd));
-    const parsed = parseJsonPlainObject(raw, STORYTELLER_FILE);
-    if (typeof parsed.enclave === 'string' && parsed.enclave.trim()) {
-      return parsed.enclave.trim().toLowerCase();
-    }
-    return null;
-  } catch {
-    return null;
+function getEnvValue(env, targetKey) {
+  if (!env || typeof env !== 'object') return undefined;
+  if (Object.prototype.hasOwnProperty.call(env, targetKey) && env[targetKey] !== undefined) {
+    return env[targetKey];
   }
+  const upper = String(targetKey).toUpperCase();
+  for (const [k, v] of Object.entries(env)) {
+    if (v !== undefined && k.toUpperCase() === upper) {
+      return v;
+    }
+  }
+  return undefined;
+}
+
+function readLedgerEnclave(cwd) {
+  let current = path.resolve(cwd || process.cwd());
+  for (let depth = 0; depth < 25; depth += 1) {
+    const ledgerPath = path.join(current, STORYTELLER_FILE);
+    let st;
+    try {
+      st = assertNotSymlinkIfExists(ledgerPath, STORYTELLER_FILE);
+    } catch (err) {
+      throw createRunnerError(
+        `Fail-closed enclave check: ${err && err.message ? err.message : String(err)}`,
+        { exitCode: 2, code: 'ENCLAVE_LEDGER_INVALID' }
+      );
+    }
+    if (st) {
+      if (!st.isFile()) {
+        throw createRunnerError(
+          `Fail-closed enclave check: ${STORYTELLER_FILE} must be a regular file`,
+          { exitCode: 2, code: 'ENCLAVE_LEDGER_INVALID' }
+        );
+      }
+      try {
+        const raw = readRegularFileBounded(ledgerPath, MAX_LEDGER_BYTES, STORYTELLER_FILE, current);
+        const parsed = parseJsonPlainObject(raw, STORYTELLER_FILE);
+        if (typeof parsed.enclave === 'string' && parsed.enclave.trim()) {
+          return parsed.enclave.trim().toLowerCase();
+        }
+        return null;
+      } catch (err) {
+        throw createRunnerError(
+          `Fail-closed enclave check: unable to parse ${STORYTELLER_FILE}: ${err && err.message ? err.message : String(err)}`,
+          { exitCode: 2, code: 'ENCLAVE_LEDGER_INVALID' }
+        );
+      }
+    }
+    if (fs.existsSync(path.join(current, '.git'))) {
+      break;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return null;
+}
+
+function resolveEnvEnclave(env = process.env) {
+  const crewEnclaveRaw = getEnvValue(env, 'CREW_ENCLAVE');
+  if (typeof crewEnclaveRaw === 'string' && crewEnclaveRaw.trim()) {
+    const v = crewEnclaveRaw.trim().toLowerCase();
+    if (!['0', 'false', 'off', 'commercial'].includes(v)) {
+      return { active: true, id: v === '1' || v === 'true' ? 'regulated' : v };
+    }
+  }
+  const crewOfflineRaw = getEnvValue(env, 'CREW_OFFLINE');
+  if (typeof crewOfflineRaw === 'string' && ['1', 'true'].includes(crewOfflineRaw.trim().toLowerCase())) {
+    return { active: true, id: 'offline-enclave' };
+  }
+  const noNetRaw = getEnvValue(env, 'NO_NETWORK');
+  if (typeof noNetRaw === 'string' && ['1', 'true'].includes(noNetRaw.trim().toLowerCase())) {
+    return { active: true, id: 'offline-enclave' };
+  }
+  return null;
 }
 
 function resolveEffectiveEnclave(options = {}) {
+  const cwd = options.cwd || process.cwd();
+  const env = options.env || process.env;
+  const ledgerEnclave = readLedgerEnclave(cwd);
+  const ledgerActive = Boolean(
+    ledgerEnclave &&
+      (REGULATED_ENCLAVES.includes(ledgerEnclave) || ledgerEnclave !== 'commercial')
+  );
+  const envEnclave = resolveEnvEnclave(env);
+
+  let cliRequested = null;
   const raw = options.enclave;
-  if (raw === false) {
-    return { active: false, id: 'commercial' };
-  }
   if (raw === true) {
-    return { active: true, id: 'regulated' };
-  }
-  if (typeof raw === 'string' && raw.trim()) {
+    cliRequested = { active: true, id: 'regulated' };
+  } else if (typeof raw === 'string' && raw.trim()) {
     const id = raw.trim().toLowerCase();
-    if (id === 'commercial' || id === 'off' || id === 'false') {
-      return { active: false, id: 'commercial' };
+    if (id !== 'commercial' && id !== 'off' && id !== 'false') {
+      cliRequested = { active: true, id };
     }
-    return { active: true, id };
   }
-  const ledgerEnclave = readLedgerEnclave(options.cwd || process.cwd());
-  if (ledgerEnclave && REGULATED_ENCLAVES.includes(ledgerEnclave)) {
-    return { active: true, id: ledgerEnclave };
+
+  // Never allow --enclave=off/commercial/false to downgrade an active ledger or env enclave
+  if (ledgerActive) {
+    return cliRequested && cliRequested.active ? cliRequested : { active: true, id: ledgerEnclave };
+  }
+  if (envEnclave && envEnclave.active) {
+    return cliRequested && cliRequested.active ? cliRequested : envEnclave;
+  }
+  if (cliRequested && cliRequested.active) {
+    return cliRequested;
   }
   return { active: false, id: 'commercial' };
 }
@@ -278,7 +430,35 @@ function assertEnclaveAllows(tool, { target = null, url = null, offline = true, 
   }
 }
 
-function resolveLocalTarget(targetPath, cwd = process.cwd(), { allowDir = false } = {}) {
+function assertNotProtectedRunnerPath(resolvedPath, env = process.env, label = 'path') {
+  try {
+    assertNotProtectedOutputPath(resolvedPath);
+  } catch (err) {
+    throw createRunnerError(err.message, { exitCode: 2, code: 'PROTECTED_PATH' });
+  }
+  const norm = String(resolvedPath || '').replace(/\\/g, '/');
+  const segments = norm.split('/').filter(Boolean).map((s) => s.toLowerCase());
+  if (segments.includes('.crew') || segments.includes('.git')) {
+    throw createRunnerError(
+      `Refusing ${label} inside protected .crew/ or .git/ directory`,
+      { exitCode: 2, code: 'PROTECTED_PATH' }
+    );
+  }
+  try {
+    const crewConfigDir = path.resolve(resolveCrewConfigDir(env || process.env));
+    const relCrew = path.relative(crewConfigDir, path.resolve(resolvedPath));
+    if (relCrew === '' || (!relCrew.startsWith('..') && !path.isAbsolute(relCrew))) {
+      throw createRunnerError(
+        `Refusing ${label} inside protected $CREW_CONFIG_DIR`,
+        { exitCode: 2, code: 'PROTECTED_PATH' }
+      );
+    }
+  } catch (err) {
+    if (err && err.code === 'PROTECTED_PATH') throw err;
+  }
+}
+
+function resolveLocalTarget(targetPath, cwd = process.cwd(), { allowDir = false, env = process.env } = {}) {
   assertCleanPathInput(targetPath, 'target path');
   const trimmed = targetPath.trim();
   const baseDir = path.resolve(cwd || process.cwd());
@@ -286,18 +466,23 @@ function resolveLocalTarget(targetPath, cwd = process.cwd(), { allowDir = false 
     ? path.resolve(trimmed)
     : path.resolve(baseDir, trimmed);
 
-  if (!path.isAbsolute(trimmed)) {
-    const rel = path.relative(baseDir, resolved);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-      throw createRunnerError(
-        `Invalid target path: resolved path escapes working directory (${targetPath})`,
-        { exitCode: 2, code: 'PATH_TRAVERSAL' }
-      );
-    }
+  const rel = path.relative(baseDir, resolved);
+  if ((!allowDir && !rel) || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw createRunnerError(
+      `Invalid target path: resolved path escapes working directory (${targetPath})`,
+      { exitCode: 2, code: 'PATH_TRAVERSAL' }
+    );
   }
 
-  assertNoAncestorSymlinks(resolved, 'CLI runner target');
-  const st = assertNotSymlinkIfExists(resolved, 'CLI runner target');
+  assertNotProtectedRunnerPath(resolved, env, 'target');
+
+  let st;
+  try {
+    assertNoAncestorSymlinks(resolved, 'CLI runner target');
+    st = assertNotSymlinkIfExists(resolved, 'CLI runner target');
+  } catch (err) {
+    throw createRunnerError(err.message, { exitCode: 2, code: 'SYMLINK_REJECTED' });
+  }
   if (!st) {
     throw createRunnerError(`Target not found: ${targetPath}`, {
       exitCode: 2,
@@ -310,26 +495,44 @@ function resolveLocalTarget(targetPath, cwd = process.cwd(), { allowDir = false 
       { exitCode: 2, code: 'INVALID_TARGET' }
     );
   }
+  if (st.isDirectory()) {
+    try {
+      assertNoSymlinksInTree(resolved, 'CLI runner target');
+    } catch (err) {
+      throw createRunnerError(err.message, { exitCode: 2, code: 'SYMLINK_REJECTED' });
+    }
+  }
   return resolved;
 }
 
-function resolveOutputFile(outPath, cwd = process.cwd()) {
+function resolveOutputFile(outPath, cwd = process.cwd(), env = process.env) {
   assertCleanPathInput(outPath, '--out path');
   const trimmed = outPath.trim();
   const baseDir = path.resolve(cwd || process.cwd());
   const resolved = path.isAbsolute(trimmed)
     ? path.resolve(trimmed)
     : path.resolve(baseDir, trimmed);
-  assertNotProtectedOutputPath(resolved);
-  assertNoAncestorSymlinks(resolved, '--out report');
-  assertNotSymlinkIfExists(resolved, '--out report');
+  assertNotProtectedRunnerPath(resolved, env, '--out');
+  let st;
+  try {
+    assertNoAncestorSymlinks(resolved, '--out report');
+    st = assertNotSymlinkIfExists(resolved, '--out report');
+  } catch (err) {
+    throw createRunnerError(err.message, { exitCode: 2, code: 'INVALID_PATH' });
+  }
+  if (st && !st.isFile()) {
+    throw createRunnerError(
+      `Invalid --out path: target already exists and is not a regular file (${outPath})`,
+      { exitCode: 2, code: 'INVALID_PATH' }
+    );
+  }
   return resolved;
 }
 
-function buildDefaultLocalOutPath(tool, cwd = process.cwd()) {
+function buildDefaultLocalOutPath(tool, cwd = process.cwd(), env = process.env) {
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
   const suffix = crypto.randomBytes(3).toString('hex');
-  return resolveOutputFile(path.join('.local', `cli-runner-${tool}-${ts}-${suffix}.json`), cwd);
+  return resolveOutputFile(path.join('.local', `cli-runner-${tool}-${ts}-${suffix}.json`), cwd, env);
 }
 
 function displayRelativePath(absPath, cwd = process.cwd()) {
@@ -394,14 +597,19 @@ function invokeExternalBinary(binary, args, options = {}) {
   return { res, invocation: inv };
 }
 
-function persistRawOutput(rawContent, { tool, out, cwd, forceWrite = false, noWriteRaw = false }) {
+function persistRawOutput(
+  rawContent,
+  { tool, out, cwd, env = process.env, forceWrite = false, noWriteRaw = false }
+) {
   const rawStr = typeof rawContent === 'string' ? rawContent : `${JSON.stringify(rawContent, null, 2)}\n`;
   const rawBytes = Buffer.byteLength(rawStr, 'utf8');
   const shouldWrite = Boolean(out) || (!noWriteRaw && (forceWrite || rawBytes > MAX_OUTPUT_BYTES));
   if (!shouldWrite) {
     return { written: false, absPath: null, displayPath: null, rawBytes };
   }
-  const destResolved = out ? resolveOutputFile(out, cwd) : buildDefaultLocalOutPath(tool, cwd);
+  const destResolved = out
+    ? resolveOutputFile(out, cwd, env)
+    : buildDefaultLocalOutPath(tool, cwd, env);
   const sanitized = scrubSecretsInString(rawStr).text;
   writeAtomicNoFollow(destResolved, sanitized, `${tool} raw output`, 0o600);
   return {
@@ -413,7 +621,7 @@ function persistRawOutput(rawContent, { tool, out, cwd, forceWrite = false, noWr
 }
 
 function compactCliSummary(report, maxBytes = MAX_OUTPUT_BYTES) {
-  const cap = Math.max(512, Number(maxBytes) || MAX_OUTPUT_BYTES);
+  const cap = Math.min(MAX_OUTPUT_BYTES, Math.max(512, Number(maxBytes) || MAX_OUTPUT_BYTES));
   const scrubbed = scrubSecretsInValue(report).value;
   if (byteLengthJson(scrubbed) <= cap) {
     return scrubbed;
@@ -573,7 +781,8 @@ function extractLighthouseSummary(lhr) {
 
 function runLighthouse(options = {}) {
   const cwd = path.resolve(options.cwd || process.cwd());
-  const enclaveInfo = resolveEffectiveEnclave({ enclave: options.enclave, cwd });
+  const env = options.env || process.env;
+  const enclaveInfo = resolveEffectiveEnclave({ enclave: options.enclave, cwd, env });
   const rawUrl = options.url || options.target;
 
   try {
@@ -586,6 +795,11 @@ function runLighthouse(options = {}) {
   }
 
   const safeUrl = validateAuditUrl(rawUrl);
+  // Raw Lighthouse report ALWAYS writes only to explicit `--out` or `.local/` (validate eagerly)
+  const rawOutAbs = options.out
+    ? resolveOutputFile(options.out, cwd, env)
+    : buildDefaultLocalOutPath('lighthouse', cwd, env);
+
   const binary = resolveToolBinary('lighthouse', options);
   if (!binary) {
     return compactCliSummary(
@@ -594,75 +808,106 @@ function runLighthouse(options = {}) {
     );
   }
 
-  // Raw Lighthouse report ALWAYS writes only to explicit `--out` or `.local/`
-  const rawOutAbs = options.out
-    ? resolveOutputFile(options.out, cwd)
-    : buildDefaultLocalOutPath('lighthouse', cwd);
-
-  // Ensure parent directory exists cleanly without symlink traversal before Lighthouse runs
-  assertNoAncestorSymlinks(rawOutAbs, 'lighthouse raw output');
-  fs.mkdirSync(path.dirname(rawOutAbs), { recursive: true });
-
-  const args = buildLighthouseArgs(safeUrl, rawOutAbs, {
-    chromeFlags: options.chromeFlags,
-    categories: options.categories,
-  });
-
-  const { res } = invokeExternalBinary(binary, args, {
-    env: options.env,
-    platform: options.platform,
-    includeDefaultDirs: options.includeDefaultDirs,
-    enclaveActive: enclaveInfo.active,
-    timeoutMs: clampTimeout('lighthouse', options.timeoutMs),
-    spawnFn: options.spawnFn,
-  });
-
-  if (res.error || res.status !== 0) {
-    const errMsg = res.error
-      ? res.error.message
-      : String(res.stderr || res.stdout || `lighthouse exited with status ${res.status}`).trim();
-    return compactCliSummary(
-      {
-        ok: false,
-        engine: 'storyteller-cli-runner',
-        tool: 'lighthouse',
-        status: 'failed',
-        enclave: enclaveInfo.id,
-        url: safeUrl,
-        exitCode: typeof res.status === 'number' ? res.status : -1,
-        error: truncateUtf8String(errMsg, 320),
-        chromeFlags: [...CHROME_SAFE_FLAGS],
-        truncated: false,
-      },
-      options.maxBytes || MAX_OUTPUT_BYTES
-    );
+  // Stage Lighthouse raw output in a private 0o700 temp dir (0o600 file) so an unredacted
+  // file is never left behind at `rawOutAbs` on failure/timeout/oversize.
+  const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'storyteller-lh-'));
+  try {
+    fs.chmodSync(stagingDir, 0o700);
+  } catch {
+    // Best-effort on platforms that ignore POSIX chmod
   }
+  const stagingOutAbs = path.join(stagingDir, 'report.json');
+  fs.writeFileSync(stagingOutAbs, '', { mode: 0o600 });
 
+  let args;
+  let effectiveChromeFlags = [...CHROME_SAFE_FLAGS];
+  let res;
   let rawJsonText = '';
-  const diskStat = assertNotSymlinkIfExists(rawOutAbs, 'lighthouse raw report');
-  if (diskStat && diskStat.isFile()) {
-    rawJsonText = readRegularFileBounded(rawOutAbs, MAX_RAW_CAPTURE_BYTES, 'lighthouse raw report');
-  } else if (typeof res.stdout === 'string' && res.stdout.trim()) {
-    rawJsonText = res.stdout.trim();
-  } else {
-    return compactCliSummary(
-      {
-        ok: false,
-        engine: 'storyteller-cli-runner',
-        tool: 'lighthouse',
-        status: 'failed',
-        enclave: enclaveInfo.id,
-        url: safeUrl,
-        error: 'Lighthouse exited 0 but produced no JSON report',
-        truncated: false,
-      },
-      options.maxBytes || MAX_OUTPUT_BYTES
-    );
+  try {
+    args = buildLighthouseArgs(safeUrl, stagingOutAbs, {
+      chromeFlags: options.chromeFlags,
+      categories: options.categories,
+    });
+    const chromeFlagsArg = args.find((a) => a.startsWith('--chrome-flags='));
+    if (chromeFlagsArg) {
+      effectiveChromeFlags = chromeFlagsArg
+        .slice('--chrome-flags='.length)
+        .split(' ')
+        .filter(Boolean);
+    }
+
+    ({ res } = invokeExternalBinary(binary, args, {
+      env,
+      platform: options.platform,
+      includeDefaultDirs: options.includeDefaultDirs,
+      enclaveActive: enclaveInfo.active,
+      timeoutMs: clampTimeout('lighthouse', options.timeoutMs),
+      spawnFn: options.spawnFn,
+    }));
+
+    if (res.error || res.status !== 0) {
+      const errMsg = res.error
+        ? res.error.message
+        : String(res.stderr || res.stdout || `lighthouse exited with status ${res.status}`).trim();
+      const scrubbedErr = scrubSecretsInString(errMsg).text;
+      return compactCliSummary(
+        {
+          ok: false,
+          engine: 'storyteller-cli-runner',
+          tool: 'lighthouse',
+          status: 'failed',
+          enclave: enclaveInfo.id,
+          url: safeUrl,
+          exitCode: typeof res.status === 'number' ? res.status : -1,
+          error: truncateUtf8String(scrubbedErr, 320),
+          chromeFlags: effectiveChromeFlags,
+          truncated: false,
+        },
+        options.maxBytes || MAX_OUTPUT_BYTES
+      );
+    }
+
+    const diskStat = assertNotSymlinkIfExists(stagingOutAbs, 'lighthouse raw report');
+    if (diskStat && diskStat.isFile() && diskStat.size > 0) {
+      rawJsonText = readRegularFileBounded(
+        stagingOutAbs,
+        MAX_RAW_CAPTURE_BYTES,
+        'lighthouse raw report'
+      );
+    } else if (typeof res.stdout === 'string' && res.stdout.trim()) {
+      rawJsonText = res.stdout.trim();
+    } else {
+      return compactCliSummary(
+        {
+          ok: false,
+          engine: 'storyteller-cli-runner',
+          tool: 'lighthouse',
+          status: 'failed',
+          enclave: enclaveInfo.id,
+          url: safeUrl,
+          error: 'Lighthouse exited 0 but produced no JSON report',
+          chromeFlags: effectiveChromeFlags,
+          truncated: false,
+        },
+        options.maxBytes || MAX_OUTPUT_BYTES
+      );
+    }
+  } finally {
+    try {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup errors on temp staging dir
+    }
   }
 
   // Persist sanitized raw Lighthouse JSON atomically via writeAtomicNoFollow
   const sanitizedRaw = scrubSecretsInString(rawJsonText).text;
-  writeAtomicNoFollow(rawOutAbs, sanitizedRaw.endsWith('\n') ? sanitizedRaw : `${sanitizedRaw}\n`, 'lighthouse raw report', 0o600);
+  writeAtomicNoFollow(
+    rawOutAbs,
+    sanitizedRaw.endsWith('\n') ? sanitizedRaw : `${sanitizedRaw}\n`,
+    'lighthouse raw report',
+    0o600
+  );
 
   let parsed;
   try {
@@ -678,6 +923,7 @@ function runLighthouse(options = {}) {
         url: safeUrl,
         rawOutputPath: displayRelativePath(rawOutAbs, cwd),
         error: err.message,
+        chromeFlags: effectiveChromeFlags,
         truncated: false,
       },
       options.maxBytes || MAX_OUTPUT_BYTES
@@ -694,7 +940,7 @@ function runLighthouse(options = {}) {
       enclave: enclaveInfo.id,
       url: safeUrl,
       finalUrl: extracted.finalUrl,
-      chromeFlags: [...CHROME_SAFE_FLAGS],
+      chromeFlags: effectiveChromeFlags,
       rawOutputPath: displayRelativePath(rawOutAbs, cwd),
       rawBytes: Buffer.byteLength(sanitizedRaw, 'utf8'),
       metrics: {
@@ -711,7 +957,8 @@ function runLighthouse(options = {}) {
 
 function runLychee(options = {}) {
   const cwd = path.resolve(options.cwd || process.cwd());
-  const enclaveInfo = resolveEffectiveEnclave({ enclave: options.enclave, cwd });
+  const env = options.env || process.env;
+  const enclaveInfo = resolveEffectiveEnclave({ enclave: options.enclave, cwd, env });
   const rawTarget = options.target || options.url;
   if (!rawTarget || typeof rawTarget !== 'string' || !rawTarget.trim()) {
     throw createRunnerError('lychee requires --target <path-or-url>', {
@@ -739,7 +986,10 @@ function runLychee(options = {}) {
 
   const validatedTarget = remote
     ? validateAuditUrl(rawTarget)
-    : resolveLocalTarget(rawTarget, cwd, { allowDir: true });
+    : resolveLocalTarget(rawTarget, cwd, { allowDir: true, env });
+  if (options.out) {
+    resolveOutputFile(options.out, cwd, env);
+  }
 
   const binary = resolveToolBinary('lychee', options);
   if (!binary) {
@@ -750,11 +1000,11 @@ function runLychee(options = {}) {
   }
 
   const args = ['--format', 'json', '--no-progress'];
-  if (offline) args.push('--offline');
-  args.push(validatedTarget);
+  if (offline) args.push('--offline', '--root-dir', cwd);
+  args.push('--', validatedTarget);
 
   const { res } = invokeExternalBinary(binary, args, {
-    env: options.env,
+    env,
     platform: options.platform,
     includeDefaultDirs: options.includeDefaultDirs,
     enclaveActive: enclaveInfo.active,
@@ -768,6 +1018,7 @@ function runLychee(options = {}) {
     const errMsg = res.error
       ? res.error.message
       : String(res.stderr || `lychee exited with status ${res.status}`).trim();
+    const scrubbedErr = scrubSecretsInString(errMsg).text;
     return compactCliSummary(
       {
         ok: false,
@@ -778,7 +1029,7 @@ function runLychee(options = {}) {
         offline,
         target: remote ? validatedTarget : displayRelativePath(validatedTarget, cwd),
         exitCode: typeof res.status === 'number' ? res.status : -1,
-        error: truncateUtf8String(errMsg, 320),
+        error: truncateUtf8String(scrubbedErr, 320),
         truncated: false,
       },
       options.maxBytes || MAX_OUTPUT_BYTES
@@ -789,6 +1040,7 @@ function runLychee(options = {}) {
     tool: 'lychee',
     out: options.out,
     cwd,
+    env,
     forceWrite: Boolean(options.writeRaw),
     noWriteRaw: Boolean(options.noWriteRaw),
   });
@@ -856,7 +1108,8 @@ function runLychee(options = {}) {
 
 function runHtmlValidate(options = {}) {
   const cwd = path.resolve(options.cwd || process.cwd());
-  const enclaveInfo = resolveEffectiveEnclave({ enclave: options.enclave, cwd });
+  const env = options.env || process.env;
+  const enclaveInfo = resolveEffectiveEnclave({ enclave: options.enclave, cwd, env });
   const rawTarget = options.target;
   if (!rawTarget || typeof rawTarget !== 'string' || !rawTarget.trim()) {
     throw createRunnerError('html-validate requires --target <local-path>', {
@@ -871,7 +1124,10 @@ function runHtmlValidate(options = {}) {
     });
   }
 
-  const targetResolved = resolveLocalTarget(rawTarget, cwd, { allowDir: true });
+  const targetResolved = resolveLocalTarget(rawTarget, cwd, { allowDir: true, env });
+  if (options.out) {
+    resolveOutputFile(options.out, cwd, env);
+  }
   const binary = resolveToolBinary('html-validate', options);
   if (!binary) {
     return compactCliSummary(
@@ -880,9 +1136,9 @@ function runHtmlValidate(options = {}) {
     );
   }
 
-  const args = ['--formatter', 'json', targetResolved];
+  const args = ['--formatter', 'json', '--', targetResolved];
   const { res } = invokeExternalBinary(binary, args, {
-    env: options.env,
+    env,
     platform: options.platform,
     includeDefaultDirs: options.includeDefaultDirs,
     enclaveActive: enclaveInfo.active,
@@ -896,6 +1152,7 @@ function runHtmlValidate(options = {}) {
     const errMsg = res.error
       ? res.error.message
       : String(res.stderr || `html-validate exited with status ${res.status}`).trim();
+    const scrubbedErr = scrubSecretsInString(errMsg).text;
     return compactCliSummary(
       {
         ok: false,
@@ -905,7 +1162,7 @@ function runHtmlValidate(options = {}) {
         enclave: enclaveInfo.id,
         target: displayRelativePath(targetResolved, cwd),
         exitCode: typeof res.status === 'number' ? res.status : -1,
-        error: truncateUtf8String(errMsg, 320),
+        error: truncateUtf8String(scrubbedErr, 320),
         truncated: false,
       },
       options.maxBytes || MAX_OUTPUT_BYTES
@@ -916,6 +1173,7 @@ function runHtmlValidate(options = {}) {
     tool: 'html-validate',
     out: options.out,
     cwd,
+    env,
     forceWrite: Boolean(options.writeRaw),
     noWriteRaw: Boolean(options.noWriteRaw),
   });
@@ -988,7 +1246,8 @@ function runHtmlValidate(options = {}) {
 
 function runJq(options = {}) {
   const cwd = path.resolve(options.cwd || process.cwd());
-  const enclaveInfo = resolveEffectiveEnclave({ enclave: options.enclave, cwd });
+  const env = options.env || process.env;
+  const enclaveInfo = resolveEffectiveEnclave({ enclave: options.enclave, cwd, env });
   const filter = typeof options.filter === 'string' && options.filter.trim() ? options.filter.trim() : '.';
   if (filter.includes('\0') || filter.length > 2048) {
     throw createRunnerError('Invalid jq filter: null bytes or excessive length rejected', {
@@ -1012,7 +1271,10 @@ function runJq(options = {}) {
     });
   }
 
-  const targetResolved = hasTarget ? resolveLocalTarget(options.target, cwd, { allowDir: false }) : null;
+  const targetResolved = hasTarget ? resolveLocalTarget(options.target, cwd, { allowDir: false, env }) : null;
+  if (options.out) {
+    resolveOutputFile(options.out, cwd, env);
+  }
   const binary = resolveToolBinary('jq', options);
   if (!binary) {
     return compactCliSummary(
@@ -1021,11 +1283,12 @@ function runJq(options = {}) {
     );
   }
 
-  const args = ['-c', filter];
+  // Always insert `--` before filter so leading `-` filters cannot inject jq CLI flags
+  const args = ['-c', '--', filter];
   if (targetResolved) args.push(targetResolved);
 
   const { res } = invokeExternalBinary(binary, args, {
-    env: options.env,
+    env,
     platform: options.platform,
     includeDefaultDirs: options.includeDefaultDirs,
     enclaveActive: enclaveInfo.active,
@@ -1038,6 +1301,7 @@ function runJq(options = {}) {
     const errMsg = res.error
       ? res.error.message
       : String(res.stderr || `jq exited with status ${res.status}`).trim();
+    const scrubbedErr = scrubSecretsInString(errMsg).text;
     return compactCliSummary(
       {
         ok: false,
@@ -1047,7 +1311,7 @@ function runJq(options = {}) {
         enclave: enclaveInfo.id,
         target: targetResolved ? displayRelativePath(targetResolved, cwd) : 'inline-json',
         exitCode: typeof res.status === 'number' ? res.status : -1,
-        error: truncateUtf8String(errMsg, 320),
+        error: truncateUtf8String(scrubbedErr, 320),
         truncated: false,
       },
       options.maxBytes || MAX_OUTPUT_BYTES
@@ -1059,12 +1323,14 @@ function runJq(options = {}) {
     tool: 'jq',
     out: options.out,
     cwd,
+    env,
     forceWrite: Boolean(options.writeRaw),
     noWriteRaw: Boolean(options.noWriteRaw),
   });
 
-  const rawBytes = Buffer.byteLength(rawOut, 'utf8');
-  const trimmed = rawOut.trim();
+  const scrubbedOut = scrubSecretsInString(rawOut).text;
+  const rawBytes = Buffer.byteLength(scrubbedOut, 'utf8');
+  const trimmed = scrubbedOut.trim();
   const lines = trimmed ? trimmed.split('\n') : [];
   const previewCap = 2048;
 
@@ -1076,7 +1342,7 @@ function runJq(options = {}) {
       status: 'completed',
       enclave: enclaveInfo.id,
       target: targetResolved ? displayRelativePath(targetResolved, cwd) : 'inline-json',
-      filter: truncateUtf8String(filter, 160),
+      filter: truncateUtf8String(scrubSecretsInString(filter).text, 160),
       ...(persisted.displayPath ? { rawOutputPath: persisted.displayPath } : {}),
       metrics: {
         lineCount: lines.length,
@@ -1148,28 +1414,36 @@ function parseCliArgs(argv = []) {
       }
       opts.tool = argv[++i].trim().toLowerCase();
     } else if (a.startsWith('--tool=')) {
-      opts.tool = a.slice('--tool='.length).trim().toLowerCase();
+      const val = a.slice('--tool='.length).trim().toLowerCase();
+      if (!val) throw createRunnerError('Flag --tool requires a value', { exitCode: 2 });
+      opts.tool = val;
     } else if (a === '--target') {
       if (i + 1 >= argv.length || argv[i + 1].startsWith('-')) {
         throw createRunnerError('Flag --target requires a value', { exitCode: 2 });
       }
       opts.target = argv[++i];
     } else if (a.startsWith('--target=')) {
-      opts.target = a.slice('--target='.length);
+      const val = a.slice('--target='.length);
+      if (!val.trim()) throw createRunnerError('Flag --target requires a value', { exitCode: 2 });
+      opts.target = val;
     } else if (a === '--url') {
       if (i + 1 >= argv.length || argv[i + 1].startsWith('-')) {
         throw createRunnerError('Flag --url requires a value', { exitCode: 2 });
       }
       opts.url = argv[++i];
     } else if (a.startsWith('--url=')) {
-      opts.url = a.slice('--url='.length);
+      const val = a.slice('--url='.length);
+      if (!val.trim()) throw createRunnerError('Flag --url requires a value', { exitCode: 2 });
+      opts.url = val;
     } else if (a === '--filter') {
       if (i + 1 >= argv.length) {
         throw createRunnerError('Flag --filter requires a value', { exitCode: 2 });
       }
       opts.filter = argv[++i];
     } else if (a.startsWith('--filter=')) {
-      opts.filter = a.slice('--filter='.length);
+      const val = a.slice('--filter='.length);
+      if (!val.trim()) throw createRunnerError('Flag --filter requires a value', { exitCode: 2 });
+      opts.filter = val;
     } else if (a === '--input-json') {
       if (i + 1 >= argv.length) {
         throw createRunnerError('Flag --input-json requires a value', { exitCode: 2 });
@@ -1183,14 +1457,31 @@ function parseCliArgs(argv = []) {
       }
       opts.out = argv[++i];
     } else if (a.startsWith('--out=')) {
-      opts.out = a.slice('--out='.length);
+      const val = a.slice('--out='.length);
+      if (!val.trim()) throw createRunnerError('Flag --out requires a path', { exitCode: 2 });
+      opts.out = val;
     } else if (a === '--timeout') {
       if (i + 1 >= argv.length || argv[i + 1].startsWith('-')) {
         throw createRunnerError('Flag --timeout requires milliseconds', { exitCode: 2 });
       }
-      opts.timeoutMs = Number(argv[++i]);
+      const n = Number(argv[++i]);
+      if (!Number.isFinite(n) || n <= 0) {
+        throw createRunnerError('Invalid --timeout: expected positive milliseconds', {
+          exitCode: 2,
+          code: 'INVALID_ARG',
+        });
+      }
+      opts.timeoutMs = n;
     } else if (a.startsWith('--timeout=')) {
-      opts.timeoutMs = Number(a.slice('--timeout='.length));
+      const rawTimeout = a.slice('--timeout='.length).trim();
+      const n = Number(rawTimeout);
+      if (!rawTimeout || !Number.isFinite(n) || n <= 0) {
+        throw createRunnerError('Invalid --timeout: expected positive milliseconds', {
+          exitCode: 2,
+          code: 'INVALID_ARG',
+        });
+      }
+      opts.timeoutMs = n;
     } else if (!a.startsWith('-') && !opts.tool) {
       opts.tool = a.trim().toLowerCase();
     } else {
@@ -1268,7 +1559,8 @@ function main(argv = process.argv.slice(2), options = {}) {
     return compact.ok ? 0 : 1;
   } catch (err) {
     const code = err && Number.isInteger(err.exitCode) ? err.exitCode : 1;
-    const msg = scrubSecretsInString(err && err.message ? err.message : String(err)).text;
+    const rawMsg = scrubSecretsInString(err && err.message ? err.message : String(err)).text;
+    const msg = truncateUtf8String(rawMsg, MAX_STDERR_BYTES);
     process.stderr.write(`[storyteller-cli-runner] ${msg}\n`);
     return code;
   }

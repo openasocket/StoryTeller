@@ -214,6 +214,19 @@ const ALLOWED_CHILD_ENV_KEYS = Object.freeze([
 
 const ALLOWED_CHILD_ENV_SET = new Set(ALLOWED_CHILD_ENV_KEYS);
 const SCRUBBED_ENV_SET = new Set(SCRUBBED_ENV_KEYS.map((k) => k.toUpperCase()));
+const CANONICAL_UPPER_ENV_KEYS = new Set([
+  'PATH',
+  'PATHEXT',
+  'SYSTEMROOT',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'USERPROFILE',
+  'HOME',
+  'GIT_CONFIG_NOSYSTEM',
+  'CREW_ENCLAVE',
+  'CREW_OFFLINE',
+  'NO_NETWORK',
+]);
 
 function scrubChildEnv(env = process.env, options = {}) {
   const source = env && typeof env === 'object' ? env : {};
@@ -221,11 +234,12 @@ function scrubChildEnv(env = process.env, options = {}) {
   for (const [key, val] of Object.entries(source)) {
     if (val === undefined || val === null) continue;
     const upper = key.toUpperCase();
-    if (SCRUBBED_ENV_SET.has(upper) || upper.startsWith('DYLD_')) continue;
+    if (SCRUBBED_ENV_SET.has(upper) || upper.startsWith('DYLD_') || upper.startsWith('LD_')) continue;
     if (!ALLOWED_CHILD_ENV_SET.has(upper) && !upper.startsWith('LC_')) continue;
     const strVal = String(val);
     if (findSecret(strVal, 'full')) continue;
-    clean[key] = strVal;
+    const outKey = CANONICAL_UPPER_ENV_KEYS.has(upper) ? upper : key;
+    clean[outKey] = strVal;
   }
   clean.GIT_CONFIG_NOSYSTEM = '1';
   if (options && options.enclave) {
