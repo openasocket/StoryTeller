@@ -25,7 +25,6 @@
  *    `--out <path>` or `--write-full` (`.local/copy-seo-report-<timestamp>.json`) with `writeAtomicNoFollow`.
  */
 
-const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const {
@@ -37,6 +36,7 @@ const {
 } = require('../lib/fs-safe');
 const {
   MAX_DATASET_OUTPUT_BYTES,
+  truncateUtf8String,
   scrubChildEnv,
   scrubSecretsInString,
   scrubSecretsInValue,
@@ -44,6 +44,9 @@ const {
 } = require('./datasets');
 const { findSecret } = require('../hooks/guard');
 const {
+  STORYTELLER_FILE,
+  RAINMAKER_INBOX_FILE,
+  CREW_PEER_FILES,
   REGULATED_COPY_LOCK_RE,
   normalizeUnicode,
   decodeJsonEscapes,
@@ -57,6 +60,12 @@ const MAX_META_FILE_BYTES = 512 * 1024;
 const MAX_FOUNDRY_INPUT_CHARS = 64 * 1024;
 const FOUNDRY_TIMEOUT_MS = 5000;
 const LYCHEE_TIMEOUT_MS = 10000;
+
+const PROTECTED_STORE_BASENAMES = new Set(
+  [STORYTELLER_FILE, RAINMAKER_INBOX_FILE, '.crew.json', ...Object.values(CREW_PEER_FILES)].map((f) =>
+    String(f).toLowerCase()
+  )
+);
 
 const CONTROL_CHAR_RE = /[\r\n\0]/;
 const CMD_BATCH_EXT_RE = /\.(cmd|bat)$/i;
@@ -167,11 +176,11 @@ function decodeHtmlEntities(text) {
   return String(text || '').replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (full, ent) => {
     if (ent.startsWith('#x') || ent.startsWith('#X')) {
       const cp = parseInt(ent.slice(2), 16);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : full;
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
     }
     if (ent.startsWith('#')) {
       const cp = parseInt(ent.slice(1), 10);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : full;
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
     }
     const lower = ent.toLowerCase();
     return Object.prototype.hasOwnProperty.call(HTML_ENTITY_MAP, lower) ? HTML_ENTITY_MAP[lower] : full;
@@ -232,11 +241,24 @@ function resolveTargetFile(targetPath, cwd = process.cwd()) {
   return resolved;
 }
 
+function assertNotProtectedOutputPath(resolvedPath) {
+  const norm = String(resolvedPath || '').replace(/\\/g, '/');
+  const segments = norm.split('/').filter(Boolean).map((s) => s.toLowerCase());
+  if (segments.includes('.ai-audit')) {
+    throw new Error('Refusing --out write into immutable .ai-audit/ directory');
+  }
+  const base = path.basename(resolvedPath).toLowerCase();
+  if (PROTECTED_STORE_BASENAMES.has(base)) {
+    throw new Error(`Refusing --out write to protected Crew store: ${path.basename(resolvedPath)}`);
+  }
+}
+
 function resolveOutputFile(outPath, cwd = process.cwd()) {
   assertCleanPathInput(outPath, '--out path');
   const trimmed = outPath.trim();
   const baseDir = path.resolve(cwd || process.cwd());
   const resolved = path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(baseDir, trimmed);
+  assertNotProtectedOutputPath(resolved);
   assertNoAncestorSymlinks(resolved, '--out report');
   assertNotSymlinkIfExists(resolved, '--out report');
   return resolved;
@@ -532,8 +554,11 @@ function invokeCrewFoundryLint(proseText, options = {}) {
     return { used: false, mode: 'local-fallback', reason: 'unsafe-crew-binary', payload: null };
   }
 
+  const maxChars =
+    process.platform === 'win32' ? Math.min(MAX_FOUNDRY_INPUT_CHARS, 24 * 1024) : MAX_FOUNDRY_INPUT_CHARS;
+  const safeProse = scrubSecretsInString(String(proseText || '').slice(0, maxChars)).text;
   const inputPayload = JSON.stringify({
-    text: String(proseText || '').slice(0, MAX_FOUNDRY_INPUT_CHARS),
+    text: safeProse,
     format: options.format || 'markdown',
     enclave: Boolean(options.enclave),
   });
@@ -599,60 +624,112 @@ function mergeFoundryMetrics(localReadability, localSlopHits, foundryResult) {
   if (typeof ease === 'number' && Number.isFinite(ease)) {
     readability.fleschReadingEase = round2(Math.max(0, Math.min(100, ease)));
   }
+  let passiveOverridden = false;
   const passive = m.passiveVoiceRatio ?? m.passive_voice_ratio ?? m.passiveRatio;
   if (typeof passive === 'number' && Number.isFinite(passive)) {
     readability.passiveVoiceRatio = round4(Math.max(0, Math.min(1, passive)));
     readability.passivePercent = round2(readability.passiveVoiceRatio * 100);
+    passiveOverridden = true;
   }
+  let countsOverridden = false;
   const wc = m.wordCount ?? m.word_count;
-  if (Number.isInteger(wc) && wc >= 0) readability.wordCount = wc;
+  if (Number.isInteger(wc) && wc >= 0) {
+    readability.wordCount = wc;
+    countsOverridden = true;
+  }
   const sc = m.sentenceCount ?? m.sentence_count;
-  if (Number.isInteger(sc) && sc >= 0) readability.sentenceCount = sc;
+  if (Number.isInteger(sc) && sc >= 0) {
+    readability.sentenceCount = sc;
+    countsOverridden = true;
+  }
   const syc = m.syllableCount ?? m.syllable_count;
-  if (Number.isInteger(syc) && syc >= 0) readability.syllableCount = syc;
+  if (Number.isInteger(syc) && syc >= 0) {
+    readability.syllableCount = syc;
+    countsOverridden = true;
+  }
+  const psc = m.passiveSentenceCount ?? m.passive_sentence_count;
+  if (Number.isInteger(psc) && psc >= 0) {
+    readability.passiveSentenceCount = psc;
+  } else if (passiveOverridden || countsOverridden) {
+    readability.passiveSentenceCount = Math.round(
+      (readability.passiveVoiceRatio || 0) * (readability.sentenceCount || 0)
+    );
+  }
+  if (countsOverridden) {
+    readability.wordsPerSentence =
+      readability.sentenceCount > 0 ? round2(readability.wordCount / readability.sentenceCount) : 0;
+    readability.syllablesPerWord =
+      readability.wordCount > 0 ? round2(readability.syllableCount / readability.wordCount) : 0;
+  }
 
   const rawHits = p.slopHits || p.slop_hits || p.clicheHits || p.hits || p.matches;
   if (Array.isArray(rawHits)) {
-    const existingKeys = new Set(slopHits.map((h) => `${h.phrase.toLowerCase()}@${h.start}`));
+    // Local hits are indexed in `masked` coordinates while Foundry runs on extracted `prose`,
+    // so reconcile shared phrases by count rather than assuming identical character offsets.
+    const remainingLocalByPhrase = new Map();
+    for (const h of slopHits) {
+      const k = String(h.phrase || '').toLowerCase();
+      remainingLocalByPhrase.set(k, (remainingLocalByPhrase.get(k) || 0) + 1);
+    }
+    const seenFoundryKeys = new Set();
+
     for (const item of rawHits) {
       if (typeof item === 'string' && item.trim()) {
         const phrase = item.trim();
-        const key = `${phrase.toLowerCase()}@-1`;
-        if (!existingKeys.has(key) && !slopHits.some((h) => h.phrase.toLowerCase() === phrase.toLowerCase())) {
-          existingKeys.add(key);
-          slopHits.push({
-            phrase,
-            matched: phrase,
-            category: 'foundry-slop',
-            cut: 'cut or replace with concrete proof',
-            start: -1,
-            end: -1,
-            line: 0,
-            column: 0,
-            source: 'crew-foundry',
-          });
+        const lower = phrase.toLowerCase();
+        const foundryKey = `${lower}@-1`;
+        if (seenFoundryKeys.has(foundryKey)) continue;
+        seenFoundryKeys.add(foundryKey);
+        const localRem = remainingLocalByPhrase.get(lower) || 0;
+        if (localRem > 0) {
+          remainingLocalByPhrase.set(lower, localRem - 1);
+          continue;
         }
+        slopHits.push({
+          phrase,
+          matched: phrase,
+          category: 'foundry-slop',
+          cut: 'cut or replace with concrete proof',
+          start: -1,
+          end: -1,
+          line: 0,
+          column: 0,
+          source: 'crew-foundry',
+        });
       } else if (item && typeof item === 'object') {
         const phrase = String(item.phrase || item.term || item.matched || '').trim();
         if (!phrase) continue;
+        const lower = phrase.toLowerCase();
         const start = Number.isInteger(item.start) ? item.start : Number.isInteger(item.index) ? item.index : -1;
-        const key = `${phrase.toLowerCase()}@${start}`;
-        if (!existingKeys.has(key)) {
-          existingKeys.add(key);
-          slopHits.push({
-            phrase,
-            matched: String(item.matched || phrase),
-            category: String(item.category || 'foundry-slop'),
-            cut: String(item.cut || item.suggestion || 'cut or replace with concrete proof'),
-            start,
-            end: Number.isInteger(item.end) ? item.end : start >= 0 ? start + phrase.length : -1,
-            line: Number.isInteger(item.line) ? item.line : 0,
-            column: Number.isInteger(item.column) ? item.column : 0,
-            source: 'crew-foundry',
-          });
+        const foundryKey = `${lower}@${start}`;
+        if (seenFoundryKeys.has(foundryKey)) continue;
+        seenFoundryKeys.add(foundryKey);
+        const localRem = remainingLocalByPhrase.get(lower) || 0;
+        if (localRem > 0) {
+          remainingLocalByPhrase.set(lower, localRem - 1);
+          continue;
         }
+        slopHits.push({
+          phrase,
+          matched: String(item.matched || phrase),
+          category: String(item.category || 'foundry-slop'),
+          cut: String(item.cut || item.suggestion || 'cut or replace with concrete proof'),
+          start,
+          end: Number.isInteger(item.end) ? item.end : start >= 0 ? start + phrase.length : -1,
+          line: Number.isInteger(item.line) ? item.line : 0,
+          column: Number.isInteger(item.column) ? item.column : 0,
+          source: 'crew-foundry',
+        });
       }
     }
+
+    slopHits.sort((a, b) => {
+      const aNeg = a.start < 0;
+      const bNeg = b.start < 0;
+      if (aNeg !== bNeg) return aNeg ? 1 : -1;
+      if (a.start !== b.start) return a.start - b.start;
+      return String(a.phrase || '').localeCompare(String(b.phrase || ''));
+    });
   }
 
   return { readability, slopHits };
@@ -792,7 +869,7 @@ function auditSocialMeta(rawText, format) {
   }
 
   if (twValues['twitter:card'] && !VALID_TWITTER_CARD_TYPES.has(twValues['twitter:card'].toLowerCase())) {
-    twWarnings.push(`Unrecognized twitter:card value "${twValues['twitter:card']}"`);
+    twWarnings.push(`Unrecognized twitter:card value "${truncateUtf8String(twValues['twitter:card'], 64)}"`);
   }
 
   const ogPassed = ogMissing.length === 0;
@@ -1348,6 +1425,11 @@ function auditLocalLinks(rawText, format, options = {}) {
       decodedAnchor = rawAnchorPart;
     }
 
+    if (CONTROL_CHAR_RE.test(decodedPath) || CONTROL_CHAR_RE.test(decodedAnchor)) {
+      brokenLinks.push({ kind: 'invalid-href', href: rawHref, line: link.line });
+      continue;
+    }
+
     // Same-document `#anchor` check
     if (!decodedPath) {
       if (decodedAnchor) {
@@ -1833,6 +1915,10 @@ function compactAuditReport(fullReport, maxBytes = MAX_OUTPUT_BYTES) {
         ? { holder: out.clarityAndAeo, key: 'recommendations' }
         : null,
     () =>
+      out.socialMeta && out.socialMeta.twitterCard && Array.isArray(out.socialMeta.twitterCard.warnings)
+        ? { holder: out.socialMeta.twitterCard, key: 'warnings' }
+        : null,
+    () =>
       out.clarityAndAeo &&
       out.clarityAndAeo.entityConsistency &&
       Array.isArray(out.clarityAndAeo.entityConsistency.matchedTerms)
@@ -1840,7 +1926,7 @@ function compactAuditReport(fullReport, maxBytes = MAX_OUTPUT_BYTES) {
         : null,
   ];
 
-  // First cap every array to at most 10 items, then 5, then 2, then 0 if still over cap
+  // First cap every array to at most 10 items, then 5, then 2, then 1, then 0 if still over cap
   for (const limit of [10, 5, 2, 1, 0]) {
     if (byteLengthJson(out) <= cap) break;
     for (const getTarget of trimTargets) {
@@ -1854,20 +1940,53 @@ function compactAuditReport(fullReport, maxBytes = MAX_OUTPUT_BYTES) {
     }
   }
 
-  // Final defense: truncate long string fields if adversarial metadata pushed past cap
+  // Step 3: Truncate oversized scalar strings if adversarial metadata pushed past cap
   if (byteLengthJson(out) > cap) {
-    if (typeof out.target === 'string' && out.target.length > 120) {
-      out.target = `${out.target.slice(0, 117)}...`;
+    if (typeof out.target === 'string') out.target = truncateUtf8String(out.target, 120);
+    if (typeof out.enclave === 'string') out.enclave = truncateUtf8String(out.enclave, 64);
+    if (typeof out.fullReportPath === 'string') out.fullReportPath = truncateUtf8String(out.fullReportPath, 120);
+    if (out.datasets && typeof out.datasets === 'object') {
+      for (const ds of Object.values(out.datasets)) {
+        if (ds && typeof ds === 'object' && typeof ds.version === 'string') {
+          ds.version = truncateUtf8String(ds.version, 64);
+        }
+      }
     }
-    if (out.fullReportPath && out.fullReportPath.length > 120) {
-      out.fullReportPath = `${out.fullReportPath.slice(0, 117)}...`;
+    if (out.regulatedCopyLock && typeof out.regulatedCopyLock.approvedPhrase === 'string') {
+      out.regulatedCopyLock.approvedPhrase = truncateUtf8String(out.regulatedCopyLock.approvedPhrase, 120);
     }
     if (out.socialMeta && out.socialMeta.openGraph && Array.isArray(out.socialMeta.openGraph.missing)) {
       out.socialMeta.openGraph.missing = out.socialMeta.openGraph.missing.slice(0, 5);
     }
     if (out.socialMeta && out.socialMeta.twitterCard && Array.isArray(out.socialMeta.twitterCard.warnings)) {
-      out.socialMeta.twitterCard.warnings = out.socialMeta.twitterCard.warnings.slice(0, 2);
+      out.socialMeta.twitterCard.warnings = out.socialMeta.twitterCard.warnings
+        .slice(0, 2)
+        .map((w) => truncateUtf8String(w, 120));
     }
+  }
+
+  // Step 4: Ultimate guaranteed-bound skeleton (strictly <= cap for all adversarial inputs)
+  if (byteLengthJson(out) > cap) {
+    const skeleton = {
+      ok: true,
+      engine: 'storyteller-copy-seo-lint',
+      target: truncateUtf8String(out.target || '', 80),
+      format: truncateUtf8String(out.format || 'markdown', 24),
+      enclave: truncateUtf8String(out.enclave || 'commercial', 48),
+      truncated: true,
+      ...(out.fullReportPath ? { fullReportPath: truncateUtf8String(out.fullReportPath, 80) } : {}),
+      summary: out.summary,
+      security: out.security,
+    };
+    if (byteLengthJson(skeleton) <= cap) {
+      return skeleton;
+    }
+    return {
+      ok: true,
+      engine: 'storyteller-copy-seo-lint',
+      truncated: true,
+      summary: out.summary,
+    };
   }
 
   return out;
@@ -2175,6 +2294,8 @@ module.exports = {
   REQUIRED_OG_TAGS,
   REQUIRED_TWITTER_TAGS,
   APPROVED_REGULATED_PHRASE,
+  assertNotProtectedOutputPath,
+  decodeHtmlEntities,
   detectFormat,
   maskNonProseBlocks,
   extractPlainProse,
@@ -2182,6 +2303,7 @@ module.exports = {
   computeReadability,
   detectSlopHits,
   invokeCrewFoundryLint,
+  mergeFoundryMetrics,
   checkRegulatedCopyLockContent,
   auditSocialMeta,
   auditJsonLd,

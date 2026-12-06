@@ -880,6 +880,10 @@ test('Crew Foundry copy_readability_slop_lint mock binary invocation via temp PA
     `    inputEnclave: parsedIn && parsedIn.enclave,`,
     `    nodeOptionsPresent: Object.prototype.hasOwnProperty.call(process.env, 'NODE_OPTIONS'),`,
     `    dyldPresent: Object.prototype.hasOwnProperty.call(process.env, 'DYLD_INSERT_LIBRARIES'),`,
+    `    anthropicKeyPresent: Object.prototype.hasOwnProperty.call(process.env, 'ANTHROPIC_API_KEY'),`,
+    `    githubTokenPresent: Object.prototype.hasOwnProperty.call(process.env, 'GITHUB_TOKEN'),`,
+    `    awsSecretPresent: Object.prototype.hasOwnProperty.call(process.env, 'AWS_SECRET_ACCESS_KEY'),`,
+    `    httpProxyPresent: Object.prototype.hasOwnProperty.call(process.env, 'HTTP_PROXY'),`,
     `    crewEnclave: process.env.CREW_ENCLAVE || null,`,
     `  }));`,
     `  process.stdout.write(JSON.stringify({`,
@@ -887,9 +891,13 @@ test('Crew Foundry copy_readability_slop_lint mock binary invocation via temp PA
     `      metrics: {`,
     `        flesch_kincaid_grade: 6.75,`,
     `        flesch_reading_ease: 71.25,`,
-    `        passive_voice_ratio: 0.125`,
+    `        passive_voice_ratio: 0.125,`,
+    `        word_count: 80,`,
+    `        sentence_count: 8,`,
+    `        syllable_count: 120`,
     `      },`,
     `      slop_hits: [`,
+    `        { phrase: 'delve', category: 'ai-slop', cut: 'inspect', start: 99, end: 104, line: 2, column: 5 },`,
     `        { phrase: 'foundry-buzzword', category: 'foundry-slop', cut: 'state shipped delta', start: 0, end: 16, line: 1, column: 1 }`,
     `      ]`,
     `    }`,
@@ -905,10 +913,14 @@ test('Crew Foundry copy_readability_slop_lint mock binary invocation via temp PA
     PATH: binDir,
     NODE_OPTIONS: '--require /should/be/scrubbed.js',
     DYLD_INSERT_LIBRARIES: '/should/be/scrubbed.dylib',
+    ANTHROPIC_API_KEY: 'sk-ant-should-never-leak-to-child-1234567890',
+    GITHUB_TOKEN: 'ghp_shouldNeverLeakToChild1234567890abcd',
+    AWS_SECRET_ACCESS_KEY: 'super-secret-aws-key-value-should-not-leak',
+    HTTP_PROXY: 'http://127.0.0.1:8888',
   });
 
   const foundryReport = copySeoLint.auditCopyAndSeo({
-    content: sampleMd,
+    content: `${sampleMd}\nWe delve into shipped workflows.\n`,
     filePath: 'doc.md',
     cwd: fixtureDir,
     env: foundryEnv,
@@ -924,6 +936,16 @@ test('Crew Foundry copy_readability_slop_lint mock binary invocation via temp PA
   assert.equal(foundryReport.readability.fleschReadingEase, 71.25);
   assert.equal(foundryReport.readability.passiveVoiceRatio, 0.125);
   assert.equal(foundryReport.readability.passivePercent, 12.5);
+  // Derived readability fields must stay in sync with Foundry count overrides
+  assert.equal(foundryReport.readability.wordCount, 80);
+  assert.equal(foundryReport.readability.sentenceCount, 8);
+  assert.equal(foundryReport.readability.wordsPerSentence, 10);
+  assert.equal(foundryReport.readability.syllablesPerWord, 1.5);
+  assert.equal(foundryReport.readability.passiveSentenceCount, 1);
+  // Shared phrase ("delve") must NOT be double-counted across masked vs prose offset spaces
+  const delveHits = foundryReport.slop.hits.filter((h) => h.phrase.toLowerCase() === 'delve');
+  assert.equal(delveHits.length, 1, 'Shared Foundry/local slop hit must not be double-counted');
+  assert.notEqual(delveHits[0].source, 'crew-foundry', 'Local banlist hit should be retained without Foundry duplicate');
   assert.ok(
     foundryReport.slop.hits.some(
       (h) => h.phrase === 'foundry-buzzword' && h.source === 'crew-foundry'
@@ -937,6 +959,10 @@ test('Crew Foundry copy_readability_slop_lint mock binary invocation via temp PA
   assert.equal(probe.inputEnclave, true);
   assert.equal(probe.nodeOptionsPresent, false, 'NODE_OPTIONS must be scrubbed from child env');
   assert.equal(probe.dyldPresent, false, 'DYLD_* must be scrubbed from child env');
+  assert.equal(probe.anthropicKeyPresent, false, 'ANTHROPIC_API_KEY must be scrubbed from child env');
+  assert.equal(probe.githubTokenPresent, false, 'GITHUB_TOKEN must be scrubbed from child env');
+  assert.equal(probe.awsSecretPresent, false, 'AWS_SECRET_ACCESS_KEY must be scrubbed from child env');
+  assert.equal(probe.httpProxyPresent, false, 'HTTP_PROXY must be scrubbed from child env');
   assert.equal(probe.crewEnclave, '1');
 
   // 3. Explicit --no-foundry disables Foundry even when `crew` is on PATH
@@ -1058,6 +1084,28 @@ test('security: symlinks and ".." path traversal are rejected fail-closed across
         out: 'out-link.json',
       }),
     /Refusing symlink/i
+  );
+  for (const protectedPath of ['.storyteller.json', '.rainmaker-inbox.jsonl', '.rainmaker.json']) {
+    assert.throws(
+      () =>
+        copySeoLint.auditFile('real.md', {
+          cwd: fixtureDir,
+          env,
+          noFoundry: true,
+          out: protectedPath,
+        }),
+      /protected Crew store/i
+    );
+  }
+  assert.throws(
+    () =>
+      copySeoLint.auditFile('real.md', {
+        cwd: fixtureDir,
+        env,
+        noFoundry: true,
+        out: '.ai-audit/report.json',
+      }),
+    /immutable \.ai-audit/i
   );
   assert.throws(
     () =>
@@ -1224,4 +1272,102 @@ test('budget & secret scrubbing: stdout strictly <= 8192 bytes on bloated inputs
     false,
     `Unexpected leftover .tmp files: ${reportDirEntries.join(', ')}`
   );
+});
+
+test('adversarial hardening: out-of-range HTML entities, multi-byte 8 KiB cap enforcement, %00 hrefs, and surrogate-safe inbox slicing', (t) => {
+  const { crewDir, fixtureDir } = makeTempWorkspace(t);
+  const env = makeIsolatedEnv(crewDir);
+
+  // 1. Out-of-range numeric HTML entities must not throw RangeError
+  assert.equal(copySeoLint.decodeHtmlEntities('A &#99999999; &#xFFFFFF; &amp; B'), 'A &#99999999; &#xFFFFFF; & B');
+
+  // 2. Adversarial multi-byte twitter:card meta value stays strictly <= 8192 bytes in compact report & CLI
+  const hugeEmojiHtml = [
+    '<!doctype html><html><head>',
+    `<meta name="twitter:card" content="${'🚀'.repeat(3000)}">`,
+    '<meta name="twitter:title" content="Test &#99999999;">',
+    '<meta name="twitter:description" content="Desc">',
+    '</head><body><h1>Title</h1><p>Body copy with <a href="foo%00bar.md">bad</a>.</p></body></html>',
+  ].join('\n');
+  writeFileRel(fixtureDir, 'adversarial.html', hugeEmojiHtml);
+
+  const advCopyCli = runNodeCli(
+    COPY_SEO_CLI,
+    ['--target', 'adversarial.html', '--no-foundry', '--json'],
+    { cwd: fixtureDir, env }
+  );
+  assert.equal(advCopyCli.status, 0, advCopyCli.stderr);
+  assert.ok(
+    Buffer.byteLength(advCopyCli.stdout, 'utf8') <= copySeoLint.MAX_OUTPUT_BYTES,
+    `Expected adversarial copy-seo-lint stdout <= ${copySeoLint.MAX_OUTPUT_BYTES}B`
+  );
+  const advCopyParsed = JSON.parse(advCopyCli.stdout);
+  assert.ok(
+    advCopyParsed.links.brokenLinks.some((b) => b.kind === 'invalid-href' && b.href === 'foo%00bar.md'),
+    'Percent-encoded null byte href must classify as invalid-href'
+  );
+
+  // 3. Adversarial giant scalar fields cannot bypass 8192-byte cap in datasets, copy-seo-lint, or claim-parity
+  const giantDs = datasets.enforceJsonByteCap(
+    { ok: true, dataset: 'schema-org-vocab', source: 'offline-bundle', version: 'v'.repeat(9000), enclave: false, data: {} },
+    datasets.MAX_DATASET_OUTPUT_BYTES
+  );
+  assert.ok(Buffer.byteLength(JSON.stringify(giantDs), 'utf8') <= datasets.MAX_DATASET_OUTPUT_BYTES);
+  assert.equal(giantDs.truncated, true);
+
+  const giantListDs = datasets.enforceJsonByteCap(
+    { ok: true, enclave: false, datasets: [{ id: 'schema-org-vocab', version: 'v'.repeat(9000) }] },
+    datasets.MAX_DATASET_OUTPUT_BYTES
+  );
+  assert.ok(Buffer.byteLength(JSON.stringify(giantListDs), 'utf8') <= datasets.MAX_DATASET_OUTPUT_BYTES);
+  assert.equal(giantListDs.truncated, true);
+
+  const giantCopy = copySeoLint.compactAuditReport(
+    {
+      ok: true,
+      engine: 'storyteller-copy-seo-lint',
+      target: 'doc.md',
+      format: 'markdown',
+      enclave: 'e'.repeat(9000),
+      summary: { passed: true },
+      security: { secretDetectedInInput: false, secretKind: null, redactedSecrets: 0 },
+    },
+    copySeoLint.MAX_OUTPUT_BYTES
+  );
+  assert.ok(Buffer.byteLength(JSON.stringify(giantCopy), 'utf8') <= copySeoLint.MAX_OUTPUT_BYTES);
+  assert.equal(giantCopy.truncated, true);
+
+  const giantParity = claimParity.compactParityReport(
+    {
+      ok: true,
+      engine: 'storyteller-claim-parity',
+      enclave: 'e'.repeat(9000),
+      claimParityRatio: 1,
+      staleEvidence: [],
+      unbackedAssertions: [],
+      rainmakerInboxProposals: [],
+      summary: { passed: true },
+      security: { secretDetectedInInput: false, secretKind: null, redactedSecrets: 0 },
+    },
+    claimParity.MAX_OUTPUT_BYTES
+  );
+  assert.ok(Buffer.byteLength(JSON.stringify(giantParity), 'utf8') <= claimParity.MAX_OUTPUT_BYTES);
+  assert.equal(giantParity.truncated, true);
+
+  // 4. Surrogate-pair-safe emoji truncation in buildCensoredInboxProposal (< 4096 bytes LF-only, no lone surrogates)
+  const emojiProposal = claimParity.buildCensoredInboxProposal({
+    summary: `Unbacked emoji claim ${'🚀'.repeat(2000)}`,
+  });
+  assert.ok(emojiProposal);
+  const emojiLine = `${JSON.stringify(emojiProposal)}\n`;
+  assert.ok(Buffer.byteLength(emojiLine, 'utf8') < 4096);
+  assert.equal(emojiLine.includes('\r'), false);
+  // Ensure no lone high surrogate in trimmed summary
+  for (let i = 0; i < emojiProposal.summary.length; i += 1) {
+    const code = emojiProposal.summary.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = emojiProposal.summary.charCodeAt(i + 1);
+      assert.ok(next >= 0xdc00 && next <= 0xdfff, 'Trimmed summary must not contain lone high surrogates');
+    }
+  }
 });

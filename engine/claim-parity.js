@@ -39,11 +39,13 @@ const {
 } = require('../lib/fs-safe');
 const {
   MAX_DATASET_OUTPUT_BYTES,
+  truncateUtf8String,
   scrubSecretsInString,
   scrubSecretsInValue,
 } = require('./datasets');
 const {
   APPROVED_REGULATED_PHRASE,
+  assertNotProtectedOutputPath,
   detectFormat,
   maskNonProseBlocks,
 } = require('./copy-seo-lint');
@@ -51,7 +53,6 @@ const { findSecret } = require('../hooks/guard');
 const {
   STORYTELLER_FILE,
   RAINMAKER_INBOX_FILE,
-  CREW_PEER_FILES,
   REGULATED_COPY_LOCK_RE,
   sanitizeText,
   normalizeUnicode,
@@ -74,13 +75,6 @@ const MAX_PROPOSALS_FULL = 24;
 const CONTROL_CHAR_RE = /[\r\n\0]/;
 const CLAIM_ID_RE = /\bCLM-\d{1,6}\b/gi;
 const WINDOWS_ABS_RE = /^[A-Za-z]:[\\/]/;
-
-const PROTECTED_STORE_BASENAMES = new Set([
-  STORYTELLER_FILE.toLowerCase(),
-  RAINMAKER_INBOX_FILE.toLowerCase(),
-  '.crew.json',
-  ...Object.values(CREW_PEER_FILES).map((f) => String(f).toLowerCase()),
-]);
 
 const KNOWN_EXTENSIONLESS_FILES = new Set([
   'LICENSE',
@@ -265,18 +259,6 @@ function resolveLedgerFile(ledgerPath, cwd = process.cwd()) {
   const raw = readRegularFileBounded(defaultPath, MAX_LEDGER_BYTES, 'storyteller ledger');
   const parsed = parseJsonPlainObject(raw, 'storyteller ledger');
   return { exists: true, resolved: defaultPath, raw, ledger: parsed };
-}
-
-function assertNotProtectedOutputPath(resolvedPath) {
-  const norm = String(resolvedPath || '').replace(/\\/g, '/');
-  const segments = norm.split('/').filter(Boolean).map((s) => s.toLowerCase());
-  if (segments.includes('.ai-audit')) {
-    throw new Error('Refusing --out write into immutable .ai-audit/ directory');
-  }
-  const base = path.basename(resolvedPath).toLowerCase();
-  if (PROTECTED_STORE_BASENAMES.has(base)) {
-    throw new Error(`Refusing --out write to protected Crew store: ${path.basename(resolvedPath)}`);
-  }
 }
 
 function resolveOutputFile(outPath, cwd = process.cwd()) {
@@ -958,6 +940,12 @@ function censorProposalText(text, maxLen = 400) {
   s = scrubSecretsInString(s).text;
   s = s.replace(REGULATED_MARKER_SCRUB_RE, '[redacted-marker]');
   s = sanitizeText(s, maxLen);
+  if (s.length > 0) {
+    const lastCode = s.charCodeAt(s.length - 1);
+    if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+      s = s.slice(0, -1);
+    }
+  }
   return s;
 }
 
@@ -1003,15 +991,24 @@ function buildCensoredInboxProposal(fields = {}) {
 
   if (!fits(record)) {
     const original = record.summary;
+    const safePrefix = (str, len) => {
+      let end = Math.max(0, Math.min(len, str.length));
+      if (end > 0 && end < str.length) {
+        const code = str.charCodeAt(end - 1);
+        if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+      }
+      return str.slice(0, end);
+    };
     let lo = 0;
     let hi = original.length;
     while (lo < hi) {
       const mid = Math.ceil((lo + hi) / 2);
-      record.summary = `${original.slice(0, mid)}...`;
+      record.summary = `${safePrefix(original, mid)}...`;
       if (fits(record)) lo = mid;
       else hi = mid - 1;
     }
-    record.summary = lo > 0 ? `${original.slice(0, lo)}...` : 'Claim parity gap';
+    const trimmed = safePrefix(original, lo);
+    record.summary = trimmed ? `${trimmed}...` : 'Claim parity gap';
   }
 
   // Final censorship verification via hooks/ledger.js & hooks/guard.js
@@ -1198,7 +1195,7 @@ function compactParityReport(fullReport, maxBytes = MAX_OUTPUT_BYTES) {
     'unverifiedClaims',
   ];
 
-  for (const limit of [15, 10, 5, 3, 2, 1, 0]) {
+  for (const limit of [15, 10, 5, 3, 2, 1]) {
     if (byteLengthJson(out) <= cap) break;
     for (const key of trimKeys) {
       if (Array.isArray(out[key]) && out[key].length > limit) {
@@ -1208,17 +1205,17 @@ function compactParityReport(fullReport, maxBytes = MAX_OUTPUT_BYTES) {
     }
   }
 
-  // Stage 3: Trim long string fields if adversarial inputs still exceed cap
+  // Stage 3: Compact long string fields and remaining items before emptying arrays
   if (byteLengthJson(out) > cap) {
-    for (const field of ['target', 'ledgerPath', 'fullReportPath']) {
-      if (typeof out[field] === 'string' && out[field].length > 100) {
-        out[field] = `${out[field].slice(0, 97)}...`;
+    for (const field of ['target', 'ledgerPath', 'fullReportPath', 'enclave']) {
+      if (typeof out[field] === 'string') {
+        out[field] = truncateUtf8String(out[field], field === 'enclave' ? 48 : 100);
       }
     }
     if (Array.isArray(out.unbackedAssertions)) {
       out.unbackedAssertions = out.unbackedAssertions.map((item) => ({
         category: item.category,
-        match: String(item.match || '').slice(0, 40),
+        match: truncateUtf8String(item.match || '', 40),
         line: item.line,
         reason: item.reason,
       }));
@@ -1226,17 +1223,25 @@ function compactParityReport(fullReport, maxBytes = MAX_OUTPUT_BYTES) {
     if (Array.isArray(out.rainmakerInboxProposals)) {
       out.rainmakerInboxProposals = out.rainmakerInboxProposals.slice(0, 1).map((p) => ({
         ...p,
-        summary: String(p.summary || '').slice(0, 120),
+        summary: truncateUtf8String(p.summary || '', 120),
       }));
+    }
+    if (byteLengthJson(out) > cap) {
+      for (const key of trimKeys) {
+        if (Array.isArray(out[key]) && out[key].length > 0) {
+          out[key] = [];
+        }
+        if (byteLengthJson(out) <= cap) break;
+      }
     }
   }
 
-  // Stage 4: Ultimate guaranteed bound skeleton
+  // Stage 4: Ultimate guaranteed bound skeleton (strictly <= cap for all adversarial inputs)
   if (byteLengthJson(out) > cap) {
-    return {
+    const skeleton = {
       ok: true,
       engine: 'storyteller-claim-parity',
-      enclave: out.enclave || 'commercial',
+      enclave: truncateUtf8String(out.enclave || 'commercial', 48),
       truncated: true,
       claimParityRatio: out.claimParityRatio,
       staleEvidence: [],
@@ -1244,6 +1249,16 @@ function compactParityReport(fullReport, maxBytes = MAX_OUTPUT_BYTES) {
       rainmakerInboxProposals: [],
       summary: out.summary,
       security: out.security,
+    };
+    if (byteLengthJson(skeleton) <= cap) {
+      return skeleton;
+    }
+    return {
+      ok: true,
+      engine: 'storyteller-claim-parity',
+      truncated: true,
+      claimParityRatio: out.claimParityRatio,
+      summary: out.summary,
     };
   }
 

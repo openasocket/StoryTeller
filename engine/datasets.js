@@ -176,15 +176,56 @@ const FALLBACK_DATASETS = Object.freeze({
   },
 });
 
+const ALLOWED_CHILD_ENV_KEYS = Object.freeze([
+  'PATH',
+  'HOME',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'XDG_CONFIG_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_DATA_HOME',
+  'CREW_CONFIG_DIR',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'LANG',
+  'TERM',
+  'NO_COLOR',
+  'COLORTERM',
+  'TZ',
+  'USER',
+  'LOGNAME',
+  'SHELL',
+  'SYSTEMROOT',
+  'COMSPEC',
+  'PATHEXT',
+  'WINDIR',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'PROGRAMFILES',
+  'PROGRAMFILES(X86)',
+  'COMMONPROGRAMFILES',
+  'GIT_CONFIG_NOSYSTEM',
+  'CREW_ENCLAVE',
+  'CREW_OFFLINE',
+  'NO_NETWORK',
+]);
+
+const ALLOWED_CHILD_ENV_SET = new Set(ALLOWED_CHILD_ENV_KEYS);
+const SCRUBBED_ENV_SET = new Set(SCRUBBED_ENV_KEYS.map((k) => k.toUpperCase()));
+
 function scrubChildEnv(env = process.env, options = {}) {
-  const clean = { ...(env || {}) };
-  for (const key of SCRUBBED_ENV_KEYS) {
-    delete clean[key];
-  }
-  for (const key of Object.keys(clean)) {
-    if (key.toUpperCase().startsWith('DYLD_')) {
-      delete clean[key];
-    }
+  const source = env && typeof env === 'object' ? env : {};
+  const clean = {};
+  for (const [key, val] of Object.entries(source)) {
+    if (val === undefined || val === null) continue;
+    const upper = key.toUpperCase();
+    if (SCRUBBED_ENV_SET.has(upper) || upper.startsWith('DYLD_')) continue;
+    if (!ALLOWED_CHILD_ENV_SET.has(upper) && !upper.startsWith('LC_')) continue;
+    const strVal = String(val);
+    if (findSecret(strVal, 'full')) continue;
+    clean[key] = strVal;
   }
   clean.GIT_CONFIG_NOSYSTEM = '1';
   if (options && options.enclave) {
@@ -466,7 +507,13 @@ function queryViaCrewCli(id, query, options = {}) {
   }
   if (typeof query === 'string' && query.trim() && !CONTROL_CHAR_RE.test(query)) {
     args.push('--query', query.trim().slice(0, 256));
-  } else if (query && typeof query === 'object' && typeof query.search === 'string' && query.search.trim()) {
+  } else if (
+    query &&
+    typeof query === 'object' &&
+    typeof query.search === 'string' &&
+    query.search.trim() &&
+    !CONTROL_CHAR_RE.test(query.search)
+  ) {
     args.push('--query', query.search.trim().slice(0, 256));
   }
 
@@ -738,6 +785,34 @@ function byteLengthJson(obj) {
   return Buffer.byteLength(JSON.stringify(obj), 'utf8');
 }
 
+function truncateUtf8String(value, maxBytes) {
+  const str = String(value == null ? '' : value);
+  if (Buffer.byteLength(str, 'utf8') <= maxBytes) return str;
+  const suffix = maxBytes >= 6 ? '...' : '';
+  const target = Math.max(0, maxBytes - Buffer.byteLength(suffix, 'utf8'));
+  let lo = 0;
+  let hi = str.length;
+  while (lo < hi) {
+    let mid = Math.ceil((lo + hi) / 2);
+    if (mid > 0 && mid < str.length) {
+      const code = str.charCodeAt(mid - 1);
+      if (code >= 0xd800 && code <= 0xdbff) mid -= 1;
+    }
+    if (mid <= lo) break;
+    if (Buffer.byteLength(str.slice(0, mid), 'utf8') <= target) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  let safeEnd = lo;
+  if (safeEnd > 0 && safeEnd < str.length) {
+    const code = str.charCodeAt(safeEnd - 1);
+    if (code >= 0xd800 && code <= 0xdbff) safeEnd -= 1;
+  }
+  return `${str.slice(0, safeEnd)}${suffix}`;
+}
+
 /**
  * Strictly enforce `<= maxBytes` UTF-8 JSON ceiling on a dataset response object.
  */
@@ -750,6 +825,30 @@ function enforceJsonByteCap(envelope, maxBytes = MAX_DATASET_OUTPUT_BYTES) {
   }
 
   out.truncated = true;
+
+  // Trim top-level `datasets` array (used by `listOfflineDatasets`)
+  if (Array.isArray(out.datasets) && byteLengthJson(out) > cap) {
+    out.datasets = out.datasets.map((item) =>
+      item && typeof item === 'object'
+        ? {
+            ...item,
+            ...(typeof item.version === 'string' ? { version: truncateUtf8String(item.version, 64) } : {}),
+          }
+        : item
+    );
+    if (byteLengthJson(out) > cap) {
+      const arr = out.datasets;
+      let lo = 0;
+      let hi = arr.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        out.datasets = arr.slice(0, mid);
+        if (byteLengthJson(out) <= cap) lo = mid;
+        else hi = mid - 1;
+      }
+      out.datasets = arr.slice(0, lo);
+    }
+  }
 
   // Trim array collections inside `out.data` (`entries`, `templates`, `items`)
   if (out.data && typeof out.data === 'object') {
@@ -806,11 +905,29 @@ function enforceJsonByteCap(envelope, maxBytes = MAX_DATASET_OUTPUT_BYTES) {
     }
   }
 
-  // Final defense: if still above cap (e.g., giant scalar field), drop optional metadata / data
+  // Trim oversized scalar metadata fields if still above cap
   if (byteLengthJson(out) > cap) {
-    out.data = {};
-    out.returnedCount = 0;
+    if (typeof out.version === 'string') out.version = truncateUtf8String(out.version, 64);
+    if (typeof out.source === 'string') out.source = truncateUtf8String(out.source, 32);
+    if (typeof out.dataset === 'string') out.dataset = truncateUtf8String(out.dataset, 64);
     delete out.sha256;
+  }
+
+  // Final defense: airtight bounded skeleton guaranteed <= cap
+  if (byteLengthJson(out) > cap) {
+    const skeleton = {
+      ok: Boolean(out.ok),
+      ...(out.dataset ? { dataset: truncateUtf8String(out.dataset, 48) } : {}),
+      ...(out.source ? { source: truncateUtf8String(out.source, 24) } : {}),
+      ...(out.version ? { version: truncateUtf8String(out.version, 32) } : {}),
+      enclave: Boolean(out.enclave),
+      truncated: true,
+      ...(Array.isArray(out.datasets) ? { datasets: [] } : { returnedCount: 0, data: {} }),
+    };
+    if (byteLengthJson(skeleton) <= cap) {
+      return skeleton;
+    }
+    return { ok: Boolean(out.ok), truncated: true };
   }
 
   return out;
@@ -848,6 +965,10 @@ function queryOfflineDataset(id, query = {}, options = {}) {
 function listOfflineDatasets(options = {}) {
   const env = options.env || process.env;
   const enclave = Boolean(options.enclave);
+  const maxBytes = Math.min(
+    Number(options.maxBytes) > 0 ? Number(options.maxBytes) : MAX_DATASET_OUTPUT_BYTES,
+    MAX_DATASET_OUTPUT_BYTES
+  );
   const items = SUPPORTED_DATASETS.map((id) => {
     const loaded = loadOfflineDataset(id, { env, enclave, useCrewCli: false });
     return {
@@ -857,7 +978,7 @@ function listOfflineDatasets(options = {}) {
       sha256: loaded.sha256,
     };
   });
-  return enforceJsonByteCap({ ok: true, enclave, datasets: items }, MAX_DATASET_OUTPUT_BYTES);
+  return enforceJsonByteCap({ ok: true, enclave, datasets: items }, maxBytes);
 }
 
 function parseCliArgs(argv) {
@@ -914,16 +1035,18 @@ function main(argv = process.argv.slice(2)) {
       return 0;
     }
     const result = opts.list
-      ? listOfflineDatasets({ enclave: opts.enclave })
+      ? listOfflineDatasets({ enclave: opts.enclave, maxBytes: MAX_DATASET_OUTPUT_BYTES - 1 })
       : queryOfflineDataset(opts.dataset, opts.query, {
           enclave: opts.enclave,
           useCrewCli: !opts.noCrewCli,
+          maxBytes: MAX_DATASET_OUTPUT_BYTES - 1,
         });
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return 0;
   } catch (err) {
     const code = err && Number.isInteger(err.exitCode) ? err.exitCode : 1;
-    process.stderr.write(`${err && err.message ? err.message : String(err)}\n`);
+    const safeMsg = scrubSecretsInString(err && err.message ? err.message : String(err)).text;
+    process.stderr.write(`${safeMsg}\n`);
     return code;
   }
 }
@@ -935,6 +1058,8 @@ module.exports = {
   SUPPORTED_DATASETS,
   FALLBACK_DATASETS,
   SCRUBBED_ENV_KEYS,
+  ALLOWED_CHILD_ENV_KEYS,
+  truncateUtf8String,
   scrubChildEnv,
   scrubSecretsInString,
   scrubSecretsInValue,
