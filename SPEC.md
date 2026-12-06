@@ -35,7 +35,7 @@ StoryTeller/
 ├── AGENTS.md                           # Core persona ruleset (<= 110 lines, byte-identical to skills/storyteller/SKILL.md body)
 ├── CREW_PROTOCOL.md                    # 13-persona & §4.5 dynamic interop, wire envelopes, 3-tier memory & Crew Spark contract
 ├── INSTALL.md                          # Cross-platform 9-harness installation, Antigravity 1x/4x & tooling guide
-├── LICENSE                             # MIT License
+├── LICENSE                             # GNU AGPL-3.0-only License
 ├── README.md                           # Product overview, 3 Gates, skills, commands, vendored assets & 9-harness install guide
 ├── SPEC.md                             # This technical specification
 ├── package.json                        # Zero-dependency Node >=18 manifest (v0.1.8), bin: storyteller-sync, pi entry

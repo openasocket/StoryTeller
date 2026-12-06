@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/version-v0.1.8%20%C2%B7%20AGPL--3.0-111827?style=flat-square&labelColor=1f2937" alt="Version v0.1.8 · AGPL-3.0-only"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/version-v0.1.8%20%C2%B7%20AGPL--3.0-111827?style=flat-square&labelColor=1f2937" alt="Version v0.1.8 · AGPL-3.0"></a>
   <a href="INSTALL.md"><img src="https://img.shields.io/badge/harnesses-9%20supported-1d4ed8?style=flat-square&labelColor=111827" alt="9 harnesses supported"></a>
   <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-124%20passing-0f766e?style=flat-square&labelColor=111827" alt="124 tests passing"></a>
   <a href="AGENTS.md"><img src="https://img.shields.io/badge/gates-Differentiated%20%C2%B7%20Proof--Backed%20%C2%B7%20Attribution--Wired-b45309?style=flat-square&labelColor=111827" alt="Gates: Differentiated · Proof-Backed · Attribution-Wired"></a>
@@ -328,6 +328,6 @@ StoryTeller ships Dual Adaptive (**Editorial Campaign Light** default / **Launch
 
 ## License & Crew Universe
 
-- **License:** [MIT](./LICENSE)
+- **License:** AGPL-3.0-only — see [LICENSE](./LICENSE). Commercial dual-licensing for proprietary or closed-source use is available via [thecrewis.here](https://thecrewis.here).
 - **Crew Universe:** [thecrewis.here](https://thecrewis.here) · [thecrewis.here/storyteller](https://thecrewis.here/storyteller)
 - **Core Docs:** [`AGENTS.md`](./AGENTS.md) · [`INSTALL.md`](./INSTALL.md) · [`SPEC.md`](./SPEC.md) · [`CREW_PROTOCOL.md`](./CREW_PROTOCOL.md)
