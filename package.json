@@ -51,6 +51,7 @@
     "install:all": "node scripts/install-all.js",
     "build:assets": "node scripts/build-assets.mjs",
     "lint:copy": "node engine/copy-seo-lint.js",
+    "lint:claims": "node engine/claim-parity.js",
     "lint:attribution": "node engine/attribution-lint.js",
     "check:tools": "node scripts/install-tools.js --check",
     "install:tools": "node scripts/install-tools.js",

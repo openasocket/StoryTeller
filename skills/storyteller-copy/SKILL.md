@@ -28,6 +28,11 @@ When cross-checking high-stakes copy with `RedLine` or `Hipster`, preserve Crew'
 3. Audit every proposed claim against shipped files. If a requested claim outruns shipped code, **delete the claim** and append a censored `< 4096`-byte LF-only product-gap proposal to `.rainmaker-inbox.jsonl` for `RainMaker`.
 4. **Graph Navigation & SlopTimize (Standalone Lazy-Load):** Skip Graph Nav on non-code/copy tasks, single-file reads, unconfigured repos, or `CREW_GRAPH_NAVIGATION_MODE=disabled`. Only for cross-file claim-parity traces, first validate env (`command -v st rustygraphify` and `test -f rustygraphify-out/graph.json` or `st graph stats`); if active, lazy-load `graph-navigation.md` via `$CREW_GRAPH_NAVIGATION_PROMPT` or `executiveModel.graphNavigationPromptPath` in `$CREW_CONFIG_DIR/registry.json` and verify hits in source/tests before citing as `shippedEvidence`—else skip cleanly. For SlopTimize (`st`) shell token savings (`auto|enabled|disabled`), when active (`command -v st` verified and neither `CREW_SLOPTIMIZE_MODE=disabled` nor `ST_DISABLED=1`), prefix shell commands with `st` and lazy-load `sloptimize.md` via `$CREW_SLOPTIMIZE_PROMPT` or `executiveModel.sloptimizePromptPath` in `$CREW_CONFIG_DIR/registry.json` only when needed; otherwise run ordinary commands with zero `st` prefixing.
 
+### On-Demand Local Audit Tools
+
+- Run `node engine/copy-seo-lint.js --target <path> --json` (`npm run lint:copy`) for Foundry `copy_readability_slop_lint`, `$CREW_CONFIG_DIR/datasets/` offline packs, and 5-second clarity/AEO scoring (`<= 8 KiB` JSON).
+- Run `node engine/claim-parity.js --target <path> --json` (`npm run lint:claims`) for deterministic `claimsRegistry` shipped-evidence & vaporware parity checks (`<= 8 KiB` JSON).
+
 ## 2. Copywriting & Compliance Discipline
 
 Walk Rungs 2–3 of the 5-Rung Narrative Cut Ladder and enforce three hard rules:

@@ -24,6 +24,12 @@ Read `.storyteller.json`, `.rainmaker.json`, and sibling Crew peer stores (read-
    - *Enforcement:* `PreToolUse` (`hooks/guard.js`) enforces these launch gates on `.storyteller.json` writes in `paranoid` level or when `STORYTELLER_GATEKEEPER=1`, while `/storyteller audit` always runs all 3 gate checks.
 4. **Organic-Before-Paid & Human Confirmation:** Never approve paid spend without baseline organic conversion proof. Irreversible public launches and paid ad activations require human confirmation (`alwaysConfirmActions` under **Crew Spark `✦`** `.crew/sparks.yaml`, with optional `.maestro/cue.yaml` read-fallback compatibility).
 
+### On-Demand Pre-Launch Audits & Read-Only Connectors
+
+- Run `node engine/attribution-lint.js --target <path> --json` (`npm run lint:attribution`) for deterministic UTM/CTA hygiene & `.storyteller.json` campaign parity (`<= 8 KiB` JSON).
+- Run pre-launch `npm run lint:copy` and `npm run lint:claims` against launch surfaces before moving a campaign to `launched`.
+- Inspect read-only `posthog` / `plausible` attribution connector templates via `node connectors/cli.js --status --json` (`INV-16` env-var-only auth; external outputs fenced in `<untrusted_external_human_data>`).
+
 ## 2. `[CREW-PUSHBACK]` Trigger Rules
 
 Whenever a launch ask fails any gate, **block the launch** and emit a canonical `[CREW-PUSHBACK]` card:
