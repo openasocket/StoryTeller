@@ -1,6 +1,6 @@
 'use strict';
 const _act = require('./activation');
-// SessionStart: load the StoryTeller (Narrative Nate / Nora) ruleset for this session's level and persona,
+// SessionStart: load the StoryTeller (Narrative Nate; alt: Narrative Nora) ruleset for this session's level and persona,
 // adapt rules cleanly for Singleton vs. 13-Persona Multi-Peer Ensemble mode, inject the compact
 // .storyteller.json digest (<= 800 tokens / <= 3200 chars, zero raw JSON dumps), and attach the
 // deviation-driven top-K memory slice from $CREW_CONFIG_DIR (<= 1,500-2,500 tokens).

@@ -1,7 +1,7 @@
 'use strict';
 const _act = require('./activation');
 // SubagentStart: session context never reaches spawned child subagents automatically,
-// so hand them the active StoryTeller (Narrative Nate / Nora) ruleset (adapted for Singleton vs.
+// so hand them the active StoryTeller (Narrative Nate; alt: Narrative Nora) ruleset (adapted for Singleton vs.
 // 13-Persona Ensemble mode), compact .storyteller.json digest (<= 800 tokens), and bounded
 // deviation-driven $CREW_CONFIG_DIR memory slice (<= 1,500-2,500 tokens).
 // STORYTELLER_SUBAGENTS=0 disables this hook.

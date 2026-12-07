@@ -2,7 +2,7 @@
 'use strict';
 
 // Cross-platform (Windows, macOS, Linux) hardened, hermetic auto-discovery installer & updater
-// for StoryTeller (Narrative Nate / Nora — Nathan <-> Nora).
+// for StoryTeller (Narrative Nate; switchable alter-ego: Narrative Nora).
 //
 // Discovers and updates all 9 compatible AI coding agent harnesses with multi-plugin Crew
 // coexistence safety, zero shell interpolation (`shell: false` always, RT-GATE-10 `.cmd` shim

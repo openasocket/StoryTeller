@@ -1,4 +1,4 @@
-// StoryTeller (Narrative Nate / Nora: Nathan <-> Nora) native plugin for OpenCode & Kilo Code.
+// StoryTeller (Narrative Nate; switchable alter-ego: Narrative Nora) native plugin for OpenCode & Kilo Code.
 // Loads all 6 bundled StoryTeller skills from ../../skills, registers /storyteller and
 // /storyteller-memory commands, and injects 13-persona Ensemble-adapted rules + compact
 // .storyteller.json digest (<= 800 tokens) + deviation-driven $CREW_CONFIG_DIR 3-Tier Memory
@@ -131,7 +131,7 @@ export default {
         registry.add({
           name: 'storyteller',
           description:
-            'Manage StoryTeller (Narrative Nate / Nora) level, persona (nate|nora), thesis, ICP, claims, campaigns, pushback, audit, crew, 3-Tier Memory, and git sharing',
+            'Manage StoryTeller (Narrative Nate; alt: Nora) level, persona (nate|nora), thesis, ICP, claims, campaigns, pushback, audit, crew, 3-Tier Memory, and git sharing',
           execute: async ({ prompt }) => {
             const rawText = (prompt && prompt.text) || '';
             const parsed = parseCommand(`/storyteller ${rawText}`.trim());

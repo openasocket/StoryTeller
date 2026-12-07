@@ -1,5 +1,5 @@
 'use strict';
-// Unified Crew Universe 3-Tier Memory & Self-Improvement Engine for StoryTeller (Narrative Nate / Nora).
+// Unified Crew Universe 3-Tier Memory & Self-Improvement Engine for StoryTeller (Narrative Nate; alt: Narrative Nora).
 // Rooted strictly at $CREW_CONFIG_DIR (~/.config/crew default, overridable via CREW_CONFIG_DIR).
 // Zero external dependencies, no network calls. Enforces:
 //   - Exact unified commercial & regulated enclave path layout (fail-closed slug validation)

@@ -1,6 +1,6 @@
 'use strict';
 const _act = require('./activation');
-// PreToolUse gatekeeper guard for StoryTeller (Narrative Nate / Nora):
+// PreToolUse gatekeeper guard for StoryTeller (Narrative Nate; alt: Narrative Nora):
 //   full:     blocks immutable VIBES .ai-audit/ tampering, .crew.json writes/deletions
 //             (including Codex apply_patch, Grok tools, ln -s source args, and fs.realpathSync
 //             symlink targets), single-owner .storyteller.json violations (worker role,
@@ -1121,14 +1121,14 @@ function check(tool, input, level, env = process.env, cwd = process.cwd()) {
     if (String(safeEnv.STORYTELLER_ROLE || '').trim().toLowerCase() === 'worker') {
       return (
         `storyteller blocked this ${tool} to .storyteller.json: worker subagents (STORYTELLER_ROLE=worker) cannot mutate .storyteller.json. ` +
-        'Submit proposals to .rainmaker-inbox.jsonl or return recommendations to Narrative Nate / Nora.'
+        'Submit proposals to .rainmaker-inbox.jsonl or return recommendations to Narrative Nate (or Narrative Nora).'
       );
     }
     const activePersona = String(safeEnv.CREW_ACTIVE_PERSONA || '').trim().toLowerCase();
     if (activePersona && activePersona !== 'storyteller') {
       return (
         `storyteller blocked this ${tool} to .storyteller.json: single-owner isolation forbids cross-persona mutation (CREW_ACTIVE_PERSONA=${activePersona}). ` +
-        'Only StoryTeller (Narrative Nate / Nora) may write .storyteller.json.'
+        'Only StoryTeller (Narrative Nate; alter-ego: Narrative Nora) may write .storyteller.json.'
       );
     }
 

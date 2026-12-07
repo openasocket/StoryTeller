@@ -1,5 +1,5 @@
 'use strict';
-// Shared runtime helpers for every StoryTeller (Narrative Nate / Nora) hook:
+// Shared runtime helpers for every StoryTeller (Narrative Nate; alt: Narrative Nora) hook:
 // levels, personas (nate|nora), unified $CREW_CONFIG_DIR resolution, per-session atomic state,
 // guard telemetry counters, bounded hook I/O, rules loader, and lazy 13-persona ensemble bridge.
 // Zero external dependencies, no network calls, writes only its own state files.
