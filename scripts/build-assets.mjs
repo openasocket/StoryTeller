@@ -1060,25 +1060,25 @@ export function buildAllAssets(rootDir = ROOT, { svgOnly = false } = {}) {
   const noraWedgePathD = polygonToSvgPath(noraWedge);
 
   const svgEntries = [
-    // Logos (default + alter-egos, light & dark)
-    ['assets/logo.svg', buildLogoSvg(PALETTES.nateLight, cPathD, nateWedgePathD, starPathD, 'NARRATIVE NATE / NORA · GROWTH SQUAD')],
-    ['assets/logo-dark.svg', buildLogoSvg(PALETTES.nateDark, cPathD, nateWedgePathD, starPathD, 'NARRATIVE NATE / NORA · LAUNCH NIGHT')],
+    // Logos (default = Narrative Nate, plus explicit alter-egos, light & dark)
+    ['assets/logo.svg', buildLogoSvg(PALETTES.nateLight, cPathD, nateWedgePathD, starPathD)],
+    ['assets/logo-dark.svg', buildLogoSvg(PALETTES.nateDark, cPathD, nateWedgePathD, starPathD)],
     ['assets/logo-nate.svg', buildLogoSvg(PALETTES.nateLight, cPathD, nateWedgePathD, starPathD)],
     ['assets/logo-nate-dark.svg', buildLogoSvg(PALETTES.nateDark, cPathD, nateWedgePathD, starPathD)],
     ['assets/logo-nora.svg', buildLogoSvg(PALETTES.noraLight, cPathD, noraWedgePathD, starPathD)],
     ['assets/logo-nora-dark.svg', buildLogoSvg(PALETTES.noraDark, cPathD, noraWedgePathD, starPathD)],
 
-    // Badges (gates: DIFFERENTIATED · PROOF-BACKED · ATTRIBUTION-WIRED)
-    ['assets/badge.svg', buildBadgeSvg(PALETTES.nateLight, 'STORYTELLER · NATE/NORA')],
-    ['assets/badge-dark.svg', buildBadgeSvg(PALETTES.nateDark, 'STORYTELLER · NATE/NORA')],
+    // Badges (default = Narrative Nate; gates: DIFFERENTIATED · PROOF-BACKED · ATTRIBUTION-WIRED)
+    ['assets/badge.svg', buildBadgeSvg(PALETTES.nateLight, 'STORYTELLER · NATE')],
+    ['assets/badge-dark.svg', buildBadgeSvg(PALETTES.nateDark, 'STORYTELLER · NATE')],
     ['assets/badge-nate.svg', buildBadgeSvg(PALETTES.nateLight, 'STORYTELLER · NATE')],
     ['assets/badge-nate-dark.svg', buildBadgeSvg(PALETTES.nateDark, 'STORYTELLER · NATE')],
     ['assets/badge-nora.svg', buildBadgeSvg(PALETTES.noraLight, 'STORYTELLER · NORA')],
     ['assets/badge-nora-dark.svg', buildBadgeSvg(PALETTES.noraDark, 'STORYTELLER · NORA')],
 
-    // Verification Seals (light & dark, both alter-egos)
-    ['assets/seal.svg', buildSealSvg(PALETTES.nateLight, cPathD, nateWedgePathD, starPathD, 'NATE ↔ NORA')],
-    ['assets/seal-dark.svg', buildSealSvg(PALETTES.nateDark, cPathD, nateWedgePathD, starPathD, 'NATE ↔ NORA')],
+    // Verification Seals (default = Narrative Nate; light & dark, both alter-egos)
+    ['assets/seal.svg', buildSealSvg(PALETTES.nateLight, cPathD, nateWedgePathD, starPathD, 'NARRATIVE NATE')],
+    ['assets/seal-dark.svg', buildSealSvg(PALETTES.nateDark, cPathD, nateWedgePathD, starPathD, 'NARRATIVE NATE')],
     ['assets/seal-nate.svg', buildSealSvg(PALETTES.nateLight, cPathD, nateWedgePathD, starPathD, 'NARRATIVE NATE')],
     ['assets/seal-nate-dark.svg', buildSealSvg(PALETTES.nateDark, cPathD, nateWedgePathD, starPathD, 'NARRATIVE NATE')],
     ['assets/seal-nora.svg', buildSealSvg(PALETTES.noraLight, cPathD, noraWedgePathD, starPathD, 'NARRATIVE NORA')],

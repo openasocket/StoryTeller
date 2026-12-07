@@ -1,6 +1,6 @@
 # The 13-Persona Crew Universe Protocol, State Contract & Unified 3-Tier Memory Model
 
-This document defines the inter-agent protocol, single-owner state storage, shared intake queue, canonical wire envelopes (`[STORYTELLER-CAMPAIGN]`, `[CREW-PUSHBACK]`, `[CREW-SYNC]`), **Crew Spark (`✦`)** automation rules, exact 9-harness parity, §4.5 dynamic persona discovery, and the unified `$CREW_CONFIG_DIR` **3-Tier Memory & Self-Improvement Framework** for the **13-Persona Universal Crew Universe** (anchored by **StoryTeller — Narrative Nate / Nora**).
+This document defines the inter-agent protocol, single-owner state storage, shared intake queue, canonical wire envelopes (`[STORYTELLER-CAMPAIGN]`, `[CREW-PUSHBACK]`, `[CREW-SYNC]`), **Crew Spark (`✦`)** automation rules, exact 9-harness parity, §4.5 dynamic persona discovery, and the unified `$CREW_CONFIG_DIR` **3-Tier Memory & Self-Improvement Framework** for the **13-Persona Universal Crew Universe** (anchored by **StoryTeller — Narrative Nate**, switchable alter-ego: **Narrative Nora**).
 
 ---
 
@@ -16,7 +16,7 @@ This document defines the inter-agent protocol, single-owner state storage, shar
 ### Universal Expansion Roster (8 Personas)
 6. 🏛️ **`HeadHoncho`** (`/headhoncho`) — **Mandate Mike / Michele** (*Michael ↔ Michele*) — Governance Layer (`Acting CEO` ↔ `Chief of Staff`) (`Charter-Aligned · Decisive · Accountable`) · Store: `.headhoncho.json`
 7. ⚙️ **`InfraSmith`** (`/infrasmith`) — **Zero-Downtime Zack / Zoe** — Ship & Run: CloudOps, DevOps & SRE (`IaC-Reproducible · Observable-or-Rollback · FinOps-Capped`) · Store: `.infrasmith.json`
-8. ✦ **`StoryTeller`** (`/storyteller`) — **Narrative Nate / Nora** (*Nathan ↔ Nora*) — Growth: Strategic Marketing & Positioning (`Differentiated · Proof-Backed · Attribution-Wired`) · Store: `.storyteller.json`
+8. ✦ **`StoryTeller`** (`/storyteller`) — **Narrative Nate** (*default `nate`; switchable alter-ego: Narrative Nora*) — Growth: Strategic Marketing & Positioning (`Differentiated · Proof-Backed · Attribution-Wired`) · Store: `.storyteller.json`
 9. 📣 **`CloutChaser`** (`/cloutchaser`) — **Viral Vic** (*Victor ↔ Victoria*) — Growth: Social Media Manager (`Human-Voice · Platform-Native · Safe-to-Publish`) · Store: `.cloutchaser.json`
 10. 🤝 **`UserChamp`** (`/userchamp`) — **Rescue Ray / Rae** — Ship & Run: Customer Success & Support (`Empathetic-Not-Robotic · Repro-Verified · Closed-Loop`) · Store: `.userchamp.json`
 11. ⚖️ **`RedLine`** (`/redline`) — **Juris Jules** (*Julian ↔ Julia*) — Ship & Run: Legal, Privacy & Platform Policy (`Policy-Matches-Code · License-Clean · Regulatory-Ready`) · Store: `.redline.json`

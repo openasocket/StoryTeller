@@ -310,3 +310,35 @@ test('buildAllAssets({ svgOnly: true }) writes 18 strictly valid SVGs in an isol
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('default SVG logo, badge, and seal assets default to Narrative Nate while preserving Narrative Nora alter-ego variants', () => {
+  const pairedDefaults = [
+    ['assets/logo.svg', 'assets/logo-nate.svg', 'NARRATIVE NATE · GROWTH SQUAD'],
+    ['assets/logo-dark.svg', 'assets/logo-nate-dark.svg', 'NARRATIVE NATE · LAUNCH NIGHT'],
+    ['assets/badge.svg', 'assets/badge-nate.svg', 'STORYTELLER · NATE'],
+    ['assets/badge-dark.svg', 'assets/badge-nate-dark.svg', 'STORYTELLER · NATE'],
+    ['assets/seal.svg', 'assets/seal-nate.svg', 'NARRATIVE NATE'],
+    ['assets/seal-dark.svg', 'assets/seal-nate-dark.svg', 'NARRATIVE NATE'],
+  ];
+
+  for (const [defaultRel, nateRel, expectedLabel] of pairedDefaults) {
+    const defaultSvg = fs.readFileSync(path.join(ROOT, defaultRel), 'utf8');
+    const nateSvg = fs.readFileSync(path.join(ROOT, nateRel), 'utf8');
+    assert.equal(defaultSvg, nateSvg, `${defaultRel} must match ${nateRel} as the Narrative Nate default`);
+    assert.ok(defaultSvg.includes(expectedLabel), `${defaultRel} must render "${expectedLabel}"`);
+    assert.equal(defaultSvg.includes('NORA'), false, `${defaultRel} default mark must center Narrative Nate`);
+  }
+
+  const noraVariants = [
+    ['assets/logo-nora.svg', 'NARRATIVE NORA · GROWTH SQUAD'],
+    ['assets/logo-nora-dark.svg', 'NARRATIVE NORA · LAUNCH NIGHT'],
+    ['assets/badge-nora.svg', 'STORYTELLER · NORA'],
+    ['assets/badge-nora-dark.svg', 'STORYTELLER · NORA'],
+    ['assets/seal-nora.svg', 'NARRATIVE NORA'],
+    ['assets/seal-nora-dark.svg', 'NARRATIVE NORA'],
+  ];
+  for (const [noraRel, expectedLabel] of noraVariants) {
+    const noraSvg = fs.readFileSync(path.join(ROOT, noraRel), 'utf8');
+    assert.ok(noraSvg.includes(expectedLabel), `${noraRel} must preserve Narrative Nora alter-ego label`);
+  }
+});

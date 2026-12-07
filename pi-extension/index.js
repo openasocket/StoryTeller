@@ -1,4 +1,4 @@
-// StoryTeller (Narrative Nate / Nora: Nathan <-> Nora) native extension for Pi and Oh My Pi (omp).
+// StoryTeller (Narrative Nate; switchable alter-ego: Narrative Nora) native extension for Pi and Oh My Pi (omp).
 // Renders live TUI status strip (`● ✦ storyteller(nate): FULL`), registers `/storyteller`, `/nate`,
 // `/nora`, `/storyteller-memory` (`inspect|pin|edit|forget|reset`), and all 4 domain sub-skill commands
 // (`storyteller-icp`, `storyteller-copy`, `storyteller-seo`, `storyteller-launch`), and injects
@@ -208,7 +208,7 @@ export default function registerStorytellerPi(host) {
 
   const storytellerCommandSpec = {
     description:
-      'Configure StoryTeller (Narrative Nate / Nora) level (lite|full|paranoid|off), persona (nate|nora), thesis, ICP, claims, campaigns, pushback, audit, crew, 3-Tier Memory, or git sharing',
+      'Configure StoryTeller (Narrative Nate; alt: Nora) level (lite|full|paranoid|off), persona (nate|nora), thesis, ICP, claims, campaigns, pushback, audit, crew, 3-Tier Memory, or git sharing',
     getArgumentCompletions: (prefix) => {
       const p = String(prefix || '').trimStart().toLowerCase();
       return BASE_COMPLETIONS

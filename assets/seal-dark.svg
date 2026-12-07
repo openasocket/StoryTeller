@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="StoryTeller Verified Seal — NATE ↔ NORA">
-  <title>StoryTeller Verification Seal (NATE ↔ NORA · dark)</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="StoryTeller Verified Seal — NARRATIVE NATE">
+  <title>StoryTeller Verification Seal (NARRATIVE NATE · dark)</title>
   <defs>
     <linearGradient id="st-seal-nate-dark" x1="12%" y1="8%" x2="88%" y2="92%">
       <stop offset="0%" stop-color="#171412" />
@@ -16,6 +16,6 @@
     <path d="M764.0 639.0 L766.3 649.8 L768.7 659.7 L771.3 668.8 L774.0 677.2 L777.0 684.8 L780.2 691.7 L783.6 697.9 L787.4 703.6 L791.6 708.8 L796.1 713.4 L801.0 717.6 L806.3 721.3 L812.2 724.7 L818.5 727.8 L825.4 730.7 L832.8 733.3 L840.8 735.7 L849.5 738.0 L840.8 740.3 L832.8 742.7 L825.4 745.3 L818.5 748.2 L812.2 751.3 L806.3 754.7 L801.0 758.4 L796.1 762.6 L791.6 767.3 L787.4 772.4 L783.6 778.1 L780.2 784.3 L777.0 791.2 L774.0 798.8 L771.3 807.2 L768.7 816.3 L766.3 826.2 L764.0 837.0 L761.7 826.2 L759.3 816.3 L756.7 807.2 L754.0 798.8 L751.0 791.2 L747.8 784.3 L744.4 778.1 L740.6 772.4 L736.4 767.3 L731.9 762.6 L727.0 758.4 L721.7 754.7 L715.8 751.3 L709.5 748.2 L702.6 745.3 L695.2 742.7 L687.2 740.3 L678.5 738.0 L687.2 735.7 L695.2 733.3 L702.6 730.7 L709.5 727.8 L715.8 724.7 L721.7 721.3 L727.0 717.6 L731.9 713.4 L736.4 708.8 L740.6 703.6 L744.4 697.9 L747.8 691.7 L751.0 684.8 L754.0 677.2 L756.7 668.8 L759.3 659.7 L761.7 649.8 L764.0 639.0 Z" fill="#EF4444" />
   </g>
   <rect x="34" y="162" width="172" height="24" rx="12" fill="#F59E0B" />
-  <text x="120" y="178" text-anchor="middle" fill="#14110F" font-family="Inter, 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.4">NATE ↔ NORA</text>
+  <text x="120" y="178" text-anchor="middle" fill="#14110F" font-family="Inter, 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="9.5" font-weight="700" letter-spacing="1.4">NARRATIVE NATE</text>
   <text x="120" y="203" text-anchor="middle" fill="#BEB4A8" font-family="Inter, 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="8.2" font-weight="700" letter-spacing="1.1">PROOF-BACKED · ATTRIBUTION</text>
 </svg>

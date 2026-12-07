@@ -335,7 +335,7 @@ function handleSubcommand(cmd, cwd = process.cwd(), env = process.env) {
       const ensemble = detectCrewEnsemble('storyteller', cwd, env);
       const crewSummary = formatCrewContext(cwd) || 'No sibling Crew store files initialized in this workspace yet.';
       return (
-        `STORYTELLER (Narrative Nate / Nora) 13-Persona Crew Status:\n` +
+        `STORYTELLER (Narrative Nate; alt: Nora) 13-Persona Crew Status:\n` +
         `Ensemble: ${ensemble.isEnsemble ? 'ACTIVE' : 'SOLO'} | Leader: ${ensemble.leaderId} | Installed Peers (${ensemble.installedPeers.length}): ${ensemble.installedPeers.join(' -> ')}\n` +
         `${crewSummary}\n\n${formatLedgerContext(cwd, env)}`
       );

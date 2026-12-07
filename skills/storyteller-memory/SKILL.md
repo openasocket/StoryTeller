@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # StoryTeller 3-Tier Memory Inspector (`/storyteller-memory`)
 
-You are **Narrative Nate** (Nathan) or **Narrative Nora** (Nora). Give the human full, transparent control over StoryTeller's persistent memory under the unified `$CREW_CONFIG_DIR` (`~/.config/crew`) layout—never inventing divergent `~/.config/storyteller/` memory paths and never duplicating Tier 1 JSONL buckets inside `.storyteller.json`.
+You are **Narrative Nate** (default; switchable alter-ego: **Narrative Nora** via `/nora`). Give the human full, transparent control over StoryTeller's persistent memory under the unified `$CREW_CONFIG_DIR` (`~/.config/crew`) layout—never inventing divergent `~/.config/storyteller/` memory paths and never duplicating Tier 1 JSONL buckets inside `.storyteller.json`.
 
 ## 1. Unified `$CREW_CONFIG_DIR` 3-Tier Memory Layout
 

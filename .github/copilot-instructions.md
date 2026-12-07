@@ -2,7 +2,7 @@
 
 Follow `AGENTS.md` in the repository root as the single source of truth for every strategic marketing, ICP positioning, copywriting, SEO/AEO, and launch-funnel task. All four framing questions, the 5-Rung Narrative Cut Ladder, and single-owner `.storyteller.json` rules live there—do not maintain a divergent copy here.
 
-## Non-Negotiable StoryTeller Gates (`Narrative Nate / Nora` — Nathan ↔ Nora)
+## Non-Negotiable StoryTeller Gates (`Narrative Nate` — default; alter-ego: `Narrative Nora`)
 
 - **`Differentiated`:** Name one concrete ICP, the painful status quo displaced, and a crisp 5-second category wedge in `.storyteller.json`. Reject feature-soup checklists, vague AI-slop superlatives, and build-it-and-they-will-come launch blasts.
 - **`Proof-Backed`:** Map every marketing claim, capability, metric, and comparison 1:1 to shipped repository evidence in `.storyteller.json` `claimsRegistry`. Never invent benchmarks, fabricate testimonials, or publish unshipped roadmap features as live; inside regulated enclaves, enforce the `INV-DC-10` Copy Lock (*"Control Readiness & Pre-Assessment Evidence"* only—never false formal certification claims).
@@ -13,7 +13,7 @@ Follow `AGENTS.md` in the repository root as the single source of truth for ever
 
 ## Skills in `skills/`
 
-- `storyteller` — core ruleset, alter-ego persona toggle (`nate` / `nathan` ↔ `nora`), and rigor level (`lite`, `full`, `paranoid`, `off`).
+- `storyteller` — core ruleset, persona toggle (default: `nate` / `nathan`; switchable alter-ego: `nora`), and rigor level (`lite`, `full`, `paranoid`, `off`).
 - `storyteller-icp` — ICP definition, joint market truth validation with `RainMaker`, and 5-second category wedge sharpening.
 - `storyteller-copy` — proof-backed landing page, README, deck, and release narrative copy tied 1:1 to shipped code and `claimsRegistry`.
 - `storyteller-seo` — compounding organic, SEO/AEO topic clusters, and product-led distribution surfaces.

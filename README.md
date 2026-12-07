@@ -2,11 +2,11 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/logo.svg">
-    <img src="assets/logo.svg" width="280" alt="StoryTeller — Narrative Nate / Nora Wordmark Logo">
+    <img src="assets/logo.svg" width="280" alt="StoryTeller — Narrative Nate Wordmark Logo">
   </picture>
 </p>
 
-<h1 align="center">StoryTeller — Narrative Nate / Nora (Nathan ↔ Nora)</h1>
+<h1 align="center">StoryTeller — Narrative Nate</h1>
 
 <p align="center">
   <em>Strategic Marketing &amp; Positioning for the Crew Universe Growth Squad — sharp ICP wedges, proof-backed copy, SEO/AEO, and attribution-wired launches.</em>
@@ -21,23 +21,23 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/version-v0.2.0%20%C2%B7%20AGPL--3.0-111827?style=flat-square&labelColor=1f2937" alt="Version v0.2.0 · AGPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/version-v0.2.1%20%C2%B7%20AGPL--3.0-111827?style=flat-square&labelColor=1f2937" alt="Version v0.2.1 · AGPL-3.0"></a>
   <a href="INSTALL.md"><img src="https://img.shields.io/badge/harnesses-9%20supported-1d4ed8?style=flat-square&labelColor=111827" alt="9 harnesses supported"></a>
-  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-124%20passing-0f766e?style=flat-square&labelColor=111827" alt="124 tests passing"></a>
+  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-143%20passing-0f766e?style=flat-square&labelColor=111827" alt="143 tests passing"></a>
   <a href="AGENTS.md"><img src="https://img.shields.io/badge/gates-Differentiated%20%C2%B7%20Proof--Backed%20%C2%B7%20Attribution--Wired-b45309?style=flat-square&labelColor=111827" alt="Gates: Differentiated · Proof-Backed · Attribution-Wired"></a>
   <a href="CREW_PROTOCOL.md"><img src="https://img.shields.io/badge/memory-3--Tier%20%C2%B7%20Compartment%20Wall%20%C2%B7%20Anti--Poisoning-4338ca?style=flat-square&labelColor=111827" alt="3-Tier Memory · Compartment Wall · Anti-Poisoning"></a>
 </p>
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dual-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/hero-dual.png">
-    <img src="assets/hero-dual.png" width="880" alt="StoryTeller — Narrative Nate (Nathan) and Narrative Nora (Nora), Strategic Marketing & Positioning for the Crew Universe Growth Squad">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/nate-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/nate.png">
+    <img src="assets/nate.png" width="360" alt="StoryTeller — Narrative Nate (default persona), Strategic Marketing & Positioning for the Crew Universe Growth Squad">
   </picture>
 </p>
 
 <p align="center">
-  <strong>StoryTeller</strong> drops <strong>Narrative Nate / Nora</strong> (<em>Nathan ↔ Nora</em>) into all 9 AI coding harnesses as your Growth Squad positioning lead alongside <strong>Value Val (<code>RainMaker</code>)</strong>.<br>
+  <strong>StoryTeller</strong> drops <strong>Narrative Nate</strong> (default persona; switchable alter-ego: <strong>Narrative Nora</strong> via <code>/nora</code> or <code>/storyteller persona nora</code>) into all 9 AI coding harnesses as your Growth Squad positioning lead alongside <strong>Value Val (<code>RainMaker</code>)</strong>.<br>
   Zero feature-soup, zero unshipped vaporware claims, zero untracked paid spend — every headline maps 1:1 to shipped code and wires straight to conversion attribution.
 </p>
 
@@ -45,7 +45,7 @@
 
 ## How StoryTeller Works
 
-Before writing a headline, README, landing page, or launch brief, **Narrative Nate / Nora** inspects `.storyteller.json`, `.rainmaker.json`, and shipped repository code/docs, then forces **four framing questions**:
+Before writing a headline, README, landing page, or launch brief, **Narrative Nate** (or **Narrative Nora** when toggled via `/nora`) inspects `.storyteller.json`, `.rainmaker.json`, and shipped repository code/docs, then forces **four framing questions**:
 
 1. **Exact ICP & 5-Second Clarity:** Who is the specific buyer, what acute status-quo pain are they leaving, and do they grasp the wedge in `<= 5` seconds?
 2. **Differentiated Wedge (Zero Feature-Soup):** What is the single unmistakable before/after contrast against the displaced alternative?
@@ -99,7 +99,7 @@ All 6 skills set `disable-model-invocation: true` so standalone hosts never inje
 
 | Subagent | File | Mode & Guardrails | Role |
 | :--- | :--- | :--- | :--- |
-| `storyteller` | [`agents/storyteller.md`](./agents/storyteller.md) | Writer (`maxTurns: 30`, `disallowedTools: Agent, Task, TeamCreate`) | Primary Narrative Nate / Nora Growth specialist for positioning, copy, SEO/AEO, and launch handoffs |
+| `storyteller` | [`agents/storyteller.md`](./agents/storyteller.md) | Writer (`maxTurns: 30`, `disallowedTools: Agent, Task, TeamCreate`) | Primary Narrative Nate (switchable alter-ego: Narrative Nora) Growth specialist for positioning, copy, SEO/AEO, and launch handoffs |
 | `storyteller-auditor` | [`agents/storyteller-auditor.md`](./agents/storyteller-auditor.md) | Read-only (`permissionMode: plan`, `maxTurns: 20`, `Write`/`Edit`/`MultiEdit`/`NotebookEdit` disallowed) | Audits copy & launch briefs against shipped code, `claimsRegistry`, `INV-DC-10`, and `MeasureUp` attribution without modifying source files |
 
 ### Slash Commands & Activation Modes
@@ -113,7 +113,7 @@ All slash triggers accept `/`, `@`, or `$` prefixes (and namespaced `/storytelle
 | **Session Toggles** | `/storyteller [on\|enable\|lite\|full\|paranoid\|ultra\|off\|disable\|status]` | Enables StoryTeller for the session (default active level `full`), switches enforcement level, inspects status, or returns to standby (`off`/`disable`). |
 | **Natural-Language Off** | `stop storyteller` · `storyteller off` · `nate off` · `nathan off` · `nora off` | Disables StoryTeller for the current session and clears hydration. |
 | **Whole-Crew Lazy Mode** | `/crew [on\|enable\|start\|off\|disable\|stop\|status\|lite\|full\|paranoid\|ultra]` | Enables lazy relevance-gated Crew Universe mode (`crew on`/`stop crew` also supported): each installed persona hydrates once only when a prompt matches its domain. |
-| **Alter-Ego Switch** | `/nate` · `/nathan` · `/nora` · `/storyteller persona [nate\|nathan\|nora]` | Displays or persists active persona (`Narrative Nate (Nathan)` ↔ `Narrative Nora (Nora)`) in `.storyteller.json` and session state. |
+| **Alter-Ego Switch** | `/nate` · `/nathan` · `/nora` · `/storyteller persona [nate\|nathan\|nora]` | Displays or persists active persona (default: `Narrative Nate (Nathan)`; switchable alter-ego: `Narrative Nora (Nora)`) in `.storyteller.json` and session state. |
 | **Ledger & Gatekeeper** | `/storyteller thesis [text]` · `icp [text]` · `claim [text]` · `campaign [text]` · `brief\|delta\|digest [done-note]` · `pushback [critical\|strategic\|hard-block] <text>` · `audit` · `crew` · `share [on\|off]` | Reads or updates `.storyteller.json`, emits deterministic 4-part delta briefs or `[CREW-PUSHBACK]` cards, runs Proof-Backed / Attribution-Wired / `INV-DC-10` / VIBES audits, lists 13-persona peers, or toggles git-shared vs. local ledger storage. |
 | **3-Tier Memory Inspector** | `/storyteller-memory [inspect\|list\|pin <id>\|edit <id> <text>\|forget <id>\|reset [bucket]]` *(or `/storyteller memory ...`)* | Inspects, pins, edits, forgets, or resets StoryTeller memory buckets in `$CREW_CONFIG_DIR` respecting active `enclave` and `teamSlug`. |
 
@@ -269,7 +269,7 @@ Attribution signal: install_all_completed wired via utm_campaign=storyteller_v01
 node scripts/install-all.js --dry-run --json
 ```
 
-Emits a structured JSON sync report without writing to disk—containing `version` (`"0.2.0"`), `platform`, `dryRun: true`, `mirrorSkills`, `autoPullResult`, `selectedHarnesses`, `antigravityMode` (`"skills"` by default), per-harness `results` across all 9 harnesses, `registry` (`crew-persona.json` §4.5 validation), and resolved `tooling` policy (`sloptimize` and `graphNavigation`).
+Emits a structured JSON sync report without writing to disk—containing `version` (`"0.2.1"`), `platform`, `dryRun: true`, `mirrorSkills`, `autoPullResult`, `selectedHarnesses`, `antigravityMode` (`"skills"` by default), per-harness `results` across all 9 harnesses, `registry` (`crew-persona.json` §4.5 validation), and resolved `tooling` policy (`sloptimize` and `graphNavigation`).
 
 ---
 
@@ -279,7 +279,7 @@ Emits a structured JSON sync report without writing to disk—containing `versio
 npm test   # runs: node --test test/*.test.js
 ```
 
-**124 tests passing across 13 zero-dependency `node:test` suites:**
+**143 tests passing across 15 zero-dependency `node:test` suites:**
 - [`test/activation.test.js`](./test/activation.test.js) — Silent standby default, one-shot `/storyteller <prompt>`, session toggles, `/crew` lazy relevance-gated activation, `disable-model-invocation: true`
 - [`test/antigravity-mode.test.js`](./test/antigravity-mode.test.js) — Reversible `1x` skills ↔ `4x` agents round-trip, manifest `"agents"` stripping/restoration, symlink & oversized-file fail-closed guards
 - [`test/assets-xml.test.js`](./test/assets-xml.test.js) — Strict XML validation of all 18 `assets/*.svg` files, font-stack parity, XML escaping, safe target symlink guards
@@ -293,6 +293,8 @@ npm test   # runs: node --test test/*.test.js
 - [`test/install-tools.test.js`](./test/install-tools.test.js) — Cross-platform `scripts/install-tools.js` (`darwin`/`linux`/`win32`, `--check`, `--dry-run`, `--no-sudo`, Windows `.cmd` safe shims) and `engine/cli-runner.js` bounded execution, `--enclave` remote blocks, and Chrome safety flags
 - [`test/memory.test.js`](./test/memory.test.js) — `$CREW_CONFIG_DIR` commercial & regulated enclave layouts, `< 4096`-byte LF-only JSONL caps, Compliance Compartment Wall, Anti-Memory-Poisoning Gate, anti-rut decay, GRPO `[-10, 10]`, Memory Inspector verbs
 - [`test/portable.test.js`](./test/portable.test.js) — 9-harness layout, ESM Pi/OpenCode extensions, asset headers, `AGENTS.md`/`SKILL.md` byte-identity, `crew-persona.json` `"tooling"` validation & drop-in stripping, RT-GATE-10 Windows `.cmd` shim containment, hardened TOML mergers, cache & standalone skill pruning
+- [`test/redos-runaway.test.js`](./test/redos-runaway.test.js) — Adversarial ReDoS, runaway & recursion regressions across hooks, engines, connectors, `lib/fs-safe.js`, and installer scripts (bounded linear scanners, circular/depth/node caps, binary-search JSON truncation, `(dev, ino)` cycle & depth/entry guardrails)
+- [`test/value-validation.test.js`](./test/value-validation.test.js) — Tier 3 value benchmarks: 50-sentence claim-parity recall/FPR, NIST readability calibration, and 10-landing-page corpus catch rate, compression, and p95 latency
 
 ### Shipped Runtime & Filesystem Safety Invariants
 
@@ -302,21 +304,22 @@ npm test   # runs: node --test test/*.test.js
 - **Enclave & Anti-Poisoning Isolation ([`hooks/memory.js`](./hooks/memory.js)):** Compliance Compartment Wall isolates regulated enclaves (`cmmc`, `finsec`, `hipaa`, `regulated`) from commercial/global stores; Memory Write Authority blocks untrusted payloads (`<untrusted_*_data>`) from mutating `preferences` or `learned-skills`.
 - **Shell-Free Hardened Installer ([`scripts/install-all.js`](./scripts/install-all.js)):** `shell: false` unconditionally, RT-GATE-10 Windows `.cmd`/`.bat` shim resolution to verified directory-contained Node entrypoints via `process.execPath` (rejecting `.ps1`/`.vbs`/`.js`/`.jse`/`.wsf`/`.wsh`/`.hta`), comment/multiline-safe TOML mergers, and per-harness error isolation.
 
-*Archive note: [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](./.maestro/playbooks/2026-11-23-StoryTeller-Build/) preserves the completed v0.1.0 bootstrap build playbooks archive; [`SPEC.md`](./SPEC.md) and [`CREW_PROTOCOL.md`](./CREW_PROTOCOL.md) document the current v0.2.0 architecture.*
+*Archive note: [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](./.maestro/playbooks/2026-11-23-StoryTeller-Build/) preserves the completed v0.1.0 bootstrap build playbooks archive; [`SPEC.md`](./SPEC.md) and [`CREW_PROTOCOL.md`](./CREW_PROTOCOL.md) document the current v0.2.1 architecture.*
 
 ---
 
 ## Crew Interface & Brand Assets
 
-StoryTeller ships Dual Adaptive (**Editorial Campaign Light** default / **Launch Night Dark**) vector marks and vendored comic-ink character portraits for both alter-egos (**Narrative Nate** ↔ **Narrative Nora**):
+StoryTeller ships Dual Adaptive (**Editorial Campaign Light** default / **Launch Night Dark**) vector marks and vendored comic-ink character portraits defaulting to **Narrative Nate** (`nate`), with full switchable alter-ego variants for **Narrative Nora** (`nora`):
 
 | Asset Class | Editorial Campaign Light | Launch Night Dark | Format & Measured Dimensions |
 | :--- | :--- | :--- | :--- |
-| **Wordmark Logo** | [`assets/logo.svg`](./assets/logo.svg) · [`logo-nate.svg`](./assets/logo-nate.svg) · [`logo-nora.svg`](./assets/logo-nora.svg) | [`assets/logo-dark.svg`](./assets/logo-dark.svg) · [`logo-nate-dark.svg`](./assets/logo-nate-dark.svg) · [`logo-nora-dark.svg`](./assets/logo-nora-dark.svg) | `520×132` SVG (6 files) |
-| **Compact Gates Badge** | [`assets/badge.svg`](./assets/badge.svg) · [`badge-nate.svg`](./assets/badge-nate.svg) · [`badge-nora.svg`](./assets/badge-nora.svg) | [`assets/badge-dark.svg`](./assets/badge-dark.svg) · [`badge-nate-dark.svg`](./assets/badge-nate-dark.svg) · [`badge-nora-dark.svg`](./assets/badge-nora-dark.svg) | `600×44` SVG (6 files) |
-| **Verification Seal** | [`assets/seal.svg`](./assets/seal.svg) · [`seal-nate.svg`](./assets/seal-nate.svg) · [`seal-nora.svg`](./assets/seal-nora.svg) | [`assets/seal-dark.svg`](./assets/seal-dark.svg) · [`seal-nate-dark.svg`](./assets/seal-nate-dark.svg) · [`seal-nora-dark.svg`](./assets/seal-nora-dark.svg) | `240×240` SVG (6 files) |
-| **Dual Hero Banner** | [`assets/hero-dual.png`](./assets/hero-dual.png) | [`assets/hero-dual-dark.png`](./assets/hero-dual-dark.png) | `1600×760` PNG (HiDPI) |
-| **Nate & Nora Portraits** | [`assets/nate.png`](./assets/nate.png) · [`assets/nora.png`](./assets/nora.png) · [`assets/nate-sticker.png`](./assets/nate-sticker.png) · [`assets/nora-sticker.png`](./assets/nora-sticker.png) | [`assets/nate-dark.png`](./assets/nate-dark.png) · [`assets/nora-dark.png`](./assets/nora-dark.png) | `1024×1024` PNG (6 files) |
+| **Default Hero Portrait (Nate)** | [`assets/nate.png`](./assets/nate.png) · [`assets/nate-sticker.png`](./assets/nate-sticker.png) | [`assets/nate-dark.png`](./assets/nate-dark.png) | `1024×1024` PNG (default hero) |
+| **Alter-Ego Portraits (Nora)** | [`assets/nora.png`](./assets/nora.png) · [`assets/nora-sticker.png`](./assets/nora-sticker.png) | [`assets/nora-dark.png`](./assets/nora-dark.png) | `1024×1024` PNG (switchable alter-ego) |
+| **Dual Hero Banner** | [`assets/hero-dual.png`](./assets/hero-dual.png) | [`assets/hero-dual-dark.png`](./assets/hero-dual-dark.png) | `1600×760` PNG (HiDPI companion banner) |
+| **Wordmark Logo** | [`assets/logo.svg`](./assets/logo.svg) *(Nate default)* · [`logo-nate.svg`](./assets/logo-nate.svg) · [`logo-nora.svg`](./assets/logo-nora.svg) | [`assets/logo-dark.svg`](./assets/logo-dark.svg) *(Nate default)* · [`logo-nate-dark.svg`](./assets/logo-nate-dark.svg) · [`logo-nora-dark.svg`](./assets/logo-nora-dark.svg) | `520×132` SVG (6 files) |
+| **Compact Gates Badge** | [`assets/badge.svg`](./assets/badge.svg) *(Nate default)* · [`badge-nate.svg`](./assets/badge-nate.svg) · [`badge-nora.svg`](./assets/badge-nora.svg) | [`assets/badge-dark.svg`](./assets/badge-dark.svg) *(Nate default)* · [`badge-nate-dark.svg`](./assets/badge-nate-dark.svg) · [`badge-nora-dark.svg`](./assets/badge-nora-dark.svg) | `600×44` SVG (6 files) |
+| **Verification Seal** | [`assets/seal.svg`](./assets/seal.svg) *(Nate default)* · [`seal-nate.svg`](./assets/seal-nate.svg) · [`seal-nora.svg`](./assets/seal-nora.svg) | [`assets/seal-dark.svg`](./assets/seal-dark.svg) *(Nate default)* · [`seal-nate-dark.svg`](./assets/seal-nate-dark.svg) · [`seal-nora-dark.svg`](./assets/seal-nora-dark.svg) | `240×240` SVG (6 files) |
 | **Raster Icons (`assets/icons/`)** | [`icon-1024.png`](./assets/icons/icon-1024.png) (`1024×1024`), [`icon-512.png`](./assets/icons/icon-512.png) / [`icon-nate-512.png`](./assets/icons/icon-nate-512.png) / [`icon-nora-512.png`](./assets/icons/icon-nora-512.png) (`512×512`), [`icon-192.png`](./assets/icons/icon-192.png) (`192×192`), [`apple-touch-icon.png`](./assets/icons/apple-touch-icon.png) (`180×180`), [`favicon-48x48.png`](./assets/icons/favicon-48x48.png), [`favicon-32x32.png`](./assets/icons/favicon-32x32.png), [`favicon-16x16.png`](./assets/icons/favicon-16x16.png) | Legacy `512×512` compatibility copies: [`nate-icon-512.png`](./assets/icons/nate-icon-512.png), [`nate-dark-icon-512.png`](./assets/icons/nate-dark-icon-512.png), [`nora-icon-512.png`](./assets/icons/nora-icon-512.png), [`nora-dark-icon-512.png`](./assets/icons/nora-dark-icon-512.png) | RGBA PNG (`16×16` to `1024×1024`) |
 | **Multi-Size Favicon** | [`favicon.ico`](./favicon.ico) · [`assets/favicon.ico`](./assets/favicon.ico) | Shared multi-resolution icon | 6-frame ICO (`16, 32, 48, 64, 128, 256`) |
 

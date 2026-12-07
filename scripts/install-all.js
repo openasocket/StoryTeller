@@ -93,9 +93,14 @@ const BIN_PATH_METACHAR_RE = /[&|;<>^%!`$\r\n\0"'\t]/;
 const CMD_SHIM_REJECT_CHAR_RE = /[\r\n\0"%]/;
 const CONTROL_CHAR_RE = /[\r\n\0]/;
 const ASCII_CONTROL_RE = /[\x00-\x1f\x7f]/;
-const CMD_BATCH_EXT_RE = /\.(?:cmd|bat)[\s.]*$/i;
-const UNSAFE_WIN_SCRIPT_EXT_RE = /\.(?:ps1|vbs|js|jse|wsf|wsh|hta)[\s.]*$/i;
+const TRAILING_WIN_DOT_SPACE_RE = /(?<![\s.])[\s.]+$/;
+const CMD_BATCH_EXT_RE = /\.(?:cmd|bat)$/i;
+const UNSAFE_WIN_SCRIPT_EXT_RE = /\.(?:ps1|vbs|js|jse|wsf|wsh|hta)$/i;
 const SAFE_WIN_PATHEXT = new Set(['.exe', '.cmd', '.bat']);
+
+function stripTrailingWinDotsSpaces(value) {
+  return String(value || '').replace(TRAILING_WIN_DOT_SPACE_RE, '');
+}
 
 const ALLOWED_HARNESS_IDS = Object.freeze([
   'claude',
@@ -204,7 +209,7 @@ function assertSafePluginId(value, label = 'pluginId') {
   return value;
 }
 
-function assertSafeVersion(value, fallback = '0.2.0') {
+function assertSafeVersion(value, fallback = '0.2.1') {
   const raw = typeof value === 'string' ? value.trim() : '';
   if (!raw || !SAFE_VERSION_RE.test(raw) || raw.includes('..') || raw.includes('/') || raw.includes('\\')) {
     return fallback;
@@ -240,9 +245,9 @@ function readCurrentVersion() {
       ROOT
     );
     const pkg = parseJsonPlainObject(raw, 'package.json');
-    return assertSafeVersion(pkg.version, '0.2.0');
+    return assertSafeVersion(pkg.version, '0.2.1');
   } catch {
-    return '0.2.0';
+    return '0.2.1';
   }
 }
 
@@ -289,7 +294,7 @@ function resolveCmdShim(cmdPath) {
   if (typeof cmdPath !== 'string' || !cmdPath || CMD_SHIM_REJECT_CHAR_RE.test(cmdPath)) {
     return null;
   }
-  if (!CMD_BATCH_EXT_RE.test(cmdPath)) {
+  if (!CMD_BATCH_EXT_RE.test(stripTrailingWinDotsSpaces(cmdPath))) {
     return null;
   }
   if (/[\s.]$/.test(cmdPath)) {
@@ -342,7 +347,8 @@ function buildSafeSpawnSpec(binPath, args) {
   if (CONTROL_CHAR_RE.test(binPath)) {
     return { ok: false, error: 'control characters rejected in executable path' };
   }
-  if (UNSAFE_WIN_SCRIPT_EXT_RE.test(binPath)) {
+  const normalizedBinExtPath = stripTrailingWinDotsSpaces(binPath);
+  if (UNSAFE_WIN_SCRIPT_EXT_RE.test(normalizedBinExtPath)) {
     return { ok: false, error: 'unsafe Windows script extension rejected (RT-GATE-10)' };
   }
   if (containsBinPathMetacharacters(binPath)) {
@@ -354,7 +360,7 @@ function buildSafeSpawnSpec(binPath, args) {
     }
   }
 
-  if (CMD_BATCH_EXT_RE.test(binPath)) {
+  if (CMD_BATCH_EXT_RE.test(normalizedBinExtPath)) {
     if (/[\s.]$/.test(binPath)) {
       return { ok: false, error: 'trailing dot/space rejected on .cmd/.bat path (RT-GATE-10)' };
     }
@@ -1130,7 +1136,7 @@ function mergeGrokEnabledPluginsToml(tomlContent, pluginId = PLUGIN_ID) {
       }
       out.push(lines[idx]);
     }
-    return out.join('\n').replace(/\n+$/, '\n');
+    return out.join('\n').replace(/(?<!\n)\n+$/, '\n');
   }
 
   const insertAt = firstPluginsEndIdx === -1 ? lines.length : firstPluginsEndIdx;
@@ -1139,7 +1145,7 @@ function mergeGrokEnabledPluginsToml(tomlContent, pluginId = PLUGIN_ID) {
     adjustedInsertAt -= 1;
   }
   const out = [...lines.slice(0, adjustedInsertAt), formattedArray, ...lines.slice(adjustedInsertAt)];
-  return out.join('\n').replace(/\n+$/, '\n');
+  return out.join('\n').replace(/(?<!\n)\n+$/, '\n');
 }
 
 /**
@@ -1260,7 +1266,7 @@ function mergeCodexConfigToml(rawToml, marketplacePath = REPO_GIT_URL, pluginId 
     result = (prefix ? `${prefix}\n\n` : '') + `[plugins."${pluginKey}"]\nenabled = true\n`;
   }
 
-  return result.replace(/\n+$/, '\n');
+  return result.replace(/(?<!\n)\n+$/, '\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -1283,7 +1289,7 @@ function pruneSupersededCaches(arg1 = {}, arg2, arg3) {
 
   const env = opts.env || process.env;
   const home = opts.home || getHomeDir(env);
-  const version = assertSafeVersion(opts.version || readCurrentVersion(), '0.2.0');
+  const version = assertSafeVersion(opts.version || readCurrentVersion(), '0.2.1');
   const id = assertSafePluginId(opts.pluginId || PLUGIN_ID, 'pluginId');
   const preferredGrokFolder = opts.grokCanonicalFolder || null;
   const targetSet =

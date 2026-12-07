@@ -1679,3 +1679,27 @@ test('all versioned manifests, installer fallbacks, README badge, and SPEC.md st
     `SPEC.md must reference v${pkgVersion}`
   );
 });
+
+test('Narrative Nate (nate) is the primary name, default persona, and default hero/logo while Narrative Nora (nora) stays switchable', () => {
+  const readme = readText('README.md');
+  assert.ok(readme.includes('<h1 align="center">StoryTeller — Narrative Nate</h1>'), 'README.md H1 must feature Narrative Nate as primary name');
+  assert.ok(readme.includes('srcset="assets/nate-dark.png"'), 'README.md default dark hero must use assets/nate-dark.png');
+  assert.ok(readme.includes('srcset="assets/nate.png"'), 'README.md default light hero must use assets/nate.png');
+  assert.ok(readme.includes('src="assets/nate.png"'), 'README.md default hero fallback img must use assets/nate.png');
+  assert.ok(readme.includes('Narrative Nora') && readme.includes('/nora'), 'README.md must preserve Narrative Nora switchable alter-ego docs');
+
+  const agents = readText('AGENTS.md');
+  assert.ok(agents.startsWith('# StoryTeller (`Narrative Nate`)'), 'AGENTS.md heading must lead with Narrative Nate');
+  assert.ok(agents.includes('Narrative Nora') && agents.includes('/nora'), 'AGENTS.md must retain Narrative Nora as switchable alter-ego');
+
+  const store = JSON.parse(readText('.storyteller.json'));
+  assert.equal(store.persona, 'nate', '.storyteller.json default persona must be nate');
+
+  const manifest = JSON.parse(readText('crew-persona.json'));
+  assert.deepEqual(manifest.alterEgos[0], { id: 'nate', name: 'Narrative Nate' }, 'crew-persona.json primary alter-ego must be Narrative Nate');
+  assert.deepEqual(manifest.alterEgos[1], { id: 'nora', name: 'Narrative Nora' }, 'crew-persona.json switchable alter-ego must preserve Narrative Nora');
+
+  for (const rel of ['assets/nate.png', 'assets/nate-dark.png', 'assets/nora.png', 'assets/nora-dark.png']) {
+    assert.ok(fs.existsSync(path.join(ROOT, rel)), `Expected portrait asset to exist: ${rel}`);
+  }
+});

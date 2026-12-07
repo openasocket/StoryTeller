@@ -1,6 +1,6 @@
 # Installing StoryTeller (Standalone)
 
-StoryTeller (**Narrative Nate / Nora**) installs across all **9 supported AI coding harnesses** with a single hermetic, zero-dependency Node.js installer—no build step, no external npm dependencies, and `shell: false` unconditionally.
+StoryTeller (**Narrative Nate**, default; switchable alter-ego: **Narrative Nora**) installs across all **9 supported AI coding harnesses** with a single hermetic, zero-dependency Node.js installer—no build step, no external npm dependencies, and `shell: false` unconditionally.
 
 ## Prerequisites
 

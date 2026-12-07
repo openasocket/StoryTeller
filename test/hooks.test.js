@@ -11,6 +11,7 @@ const ROOT = path.resolve(__dirname, '..');
 const ensemble = require('../hooks/ensemble');
 const guard = require('../hooks/guard');
 const ledger = require('../hooks/ledger');
+const lib = require('../hooks/lib');
 const memory = require('../hooks/memory');
 const promptHook = require('../hooks/prompt');
 
@@ -828,7 +829,19 @@ test('hooks/prompt.js parses and executes all StoryTeller slash commands & /stor
   assert.deepEqual(promptHook.parseCommand('/storyteller crew'), { action: 'crew' });
   assert.deepEqual(promptHook.parseCommand('/storyteller share off'), { action: 'share', value: 'off' });
 
+  // Default persona is Narrative Nate (nate); Narrative Nora (nora) remains fully switchable
+  assert.equal(lib.DEFAULT_PERSONA, 'nate');
+  assert.deepEqual(lib.PERSONAS, ['nate', 'nora']);
+  assert.equal(lib.defaultPersona(env), 'nate');
+  assert.equal(lib.readPersona('fresh-session', env), 'nate');
+  assert.equal(lib.personaLabel('nate'), 'Narrative Nate (Nathan)');
+  assert.equal(lib.personaLabel('nora'), 'Narrative Nora (Nora)');
+  assert.equal(lib.defaultPersona({ ...env, STORYTELLER_PERSONA: 'nora' }), 'nora');
+  assert.match(promptHook.handleSubcommand(promptHook.parseCommand('/storyteller persona'), repo, env), /Narrative Nate/);
+
   // Execute ledger-backed subcommands end-to-end
+  assert.match(promptHook.handleSubcommand(promptHook.parseCommand('/nora'), repo, env), /Narrative Nora/);
+  assert.match(promptHook.handleSubcommand(promptHook.parseCommand('/nate'), repo, env), /Narrative Nate/);
   assert.match(promptHook.handleSubcommand(promptHook.parseCommand('/nora'), repo, env), /Narrative Nora/);
   assert.match(promptHook.handleSubcommand(promptHook.parseCommand('/storyteller thesis Proof beats hype'), repo, env), /positioningThesis saved/);
   assert.match(promptHook.handleSubcommand(promptHook.parseCommand('/storyteller icp Builders | Feature soup | Ads'), repo, env), /ICP segment ICP-01 saved/);
