@@ -187,8 +187,27 @@ function decodeHtmlEntities(text) {
   });
 }
 
-function lineAndColAt(text, index) {
+function createLineIndex(text) {
+  const src = String(text || '');
+  const lineStarts = [0];
+  for (let i = 0; i < src.length; i += 1) {
+    if (src.charCodeAt(i) === 10) lineStarts.push(i + 1);
+  }
+  return lineStarts;
+}
+
+function lineAndColAt(text, index, lineStarts = null) {
   const safeIdx = Math.max(0, Math.min(index, text.length));
+  if (Array.isArray(lineStarts) && lineStarts.length > 0) {
+    let lo = 0;
+    let hi = lineStarts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lineStarts[mid] <= safeIdx) lo = mid;
+      else hi = mid - 1;
+    }
+    return { line: lo + 1, column: safeIdx - lineStarts[lo] + 1 };
+  }
   const prefix = text.slice(0, safeIdx);
   const lastNl = prefix.lastIndexOf('\n');
   let line = 1;
@@ -329,8 +348,8 @@ function stripTagsToText(htmlFragment) {
 /**
  * Extract readable prose text from Markdown or HTML for readability & passive-voice metrics.
  */
-function extractPlainProse(rawText, format) {
-  const masked = maskNonProseBlocks(rawText, format);
+function extractPlainProse(rawText, format, preMasked = null) {
+  const masked = typeof preMasked === 'string' ? preMasked : maskNonProseBlocks(rawText, format);
   if (format === 'html') {
     const withoutHead = masked.replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, ' ');
     return stripTagsToText(withoutHead)
@@ -345,22 +364,22 @@ function extractPlainProse(rawText, format) {
     .replace(/<(?:picture|img|source)\b[^>]*\/?>/gi, ' ')
     .replace(/<\/picture>/gi, ' ')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(?:p|div|li|tr|h[1-6]|td|th)>/gi, '\n')
+    .replace(/<\/(?:p|div|li|tr|h[1-6])>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
     // Images & links
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, ' ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^\s*\[[^\]]+\]:\s+\S+.*$/gm, '')
-    // Table separator rows & horizontal rules
-    .replace(/^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/gm, '')
-    .replace(/^\s*(?:[-*_]\s*){3,}$/gm, '')
+    .replace(/^[ \t]*\[[^\]]+\]:[ \t]+\S+.*$/gm, '')
+    // Table separator rows & horizontal rules (horizontal whitespace only to prevent quadratic backtracking)
+    .replace(/^[ \t]*(?:\|[ \t]*)?:?-{1,}:?[ \t]*(?:\|[ \t]*:?-{1,}:?[ \t]*)+\|?[ \t]*$/gm, '')
+    .replace(/^[ \t]*(?:[-*_][ \t]*){3,}$/gm, '')
     // Inline code backticks (keep words inside backticks stripped or plain? Strip backtick delimiters)
     .replace(/`([^`\n]+)`/g, '$1')
     // Heading / blockquote / list markers
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/^\s{0,3}>\s?/gm, '')
-    .replace(/^\s*[-*+]\s+/gm, '')
-    .replace(/^\s*\d+\.\s+/gm, '')
+    .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '')
+    .replace(/^[ \t]{0,3}>[ \t]?/gm, '')
+    .replace(/^[ \t]*[-*+][ \t]+/gm, '')
+    .replace(/^[ \t]*\d+\.[ \t]+/gm, '')
     // Emphasis & table pipes
     .replace(/[*_~]+/g, '')
     .replace(/\|/g, ' ');
@@ -380,17 +399,53 @@ function countSyllables(rawWord) {
   if (w.length <= 3) return 1;
 
   let stem = w;
-  if (/(?:[^td])ed$/.test(stem)) {
+  // Silent -gue / -que endings (unique, technique, league, dialogue)
+  stem = stem.replace(/([gq])ues?$/, '$1');
+
+  // Strip silent -ed (except after t, d, or syllabic consonant+l like enabled/handled)
+  if (/(?:[^td])ed$/.test(stem) && !/(?:[^aeiouyl])led$/.test(stem)) {
     stem = stem.slice(0, -2);
-  } else if (/(?:[^sxz])(?<!ch|sh)es$/.test(stem)) {
+  } else if (
+    // Keep syllabic -es after sibilants (s, x, z, ch, sh, soft c/g) and consonant+l (tables/articles)
+    /(?:[^sxzgc])(?<!ch|sh)es$/.test(stem) &&
+    !/(?:[^aeiouyl])les$/.test(stem)
+  ) {
     stem = stem.slice(0, -2);
   } else if (stem.endsWith('e') && !/(?:[^aeiouy])le$/.test(stem) && !stem.endsWith('ee')) {
     stem = stem.slice(0, -1);
   }
 
+  // Strip silent interior 'e' before consonant-initial suffixes (-ly, -ment(s), -ness, -ful, -less)
+  stem = stem.replace(/([bcdfghjklmnpqrstvwxz])e(?=(?:ly|ment|ments|ness|ful|less)$)/g, (m, c, offset, s) => {
+    const before = s.slice(0, offset);
+    if (!/[aeiouy]/.test(before)) return m;
+    if (c === 'l' && offset > 0 && !/[aeiouy]/.test(s[offset - 1])) return m;
+    return c;
+  });
+
   const groups = stem.match(/[aeiouy]+/g);
   let count = groups ? groups.length : 0;
-  if (count === 0) count = 1;
+
+  // Account for vowel hiatus pairs pronounced as two syllables (NIST/CMU calibration)
+  const hiatusPatterns = [
+    /(?<![cts])ia/g,
+    /(?<![gnlv])(?!(?<=[ctsx])io[nu])io/g,
+    /(?<![qg])ua/g,
+    /(?<![qg])uo/g,
+    /(?<!p)eo/g,
+    /(?:crea|reac|idea|area|linear|nuclear|scien|clien|quiet|diet|orient|societ|variet|hierarch)/g,
+  ];
+  for (const re of hiatusPatterns) {
+    const matches = stem.match(re);
+    if (matches) count += matches.length;
+  }
+
+  // Syllabic -ism(s) and -thm(s) (mechanism, algorithm, rhythm)
+  if (/[bcdfghjklmnpqrstvwxz]isms?$|thms?$/.test(w)) {
+    count += 1;
+  }
+
+  if (count <= 0) count = 1;
   return count;
 }
 
@@ -401,7 +456,7 @@ function extractWords(text) {
 
 function splitSentences(prose) {
   const protectedText = String(prose || '').replace(
-    /\b(e\.g|i\.e|vs|Dr|Mr|Mrs|Ms|Prof|Inc|Ltd|Jr|Sr|etc|U\.S|U\.K)\./gi,
+    /\b(e\.g|i\.e|vs|Dr|Mr|Mrs|Ms|Prof|Inc|Ltd|Jr|Sr|etc|U\.S|U\.K|Sec|Rev|No|Fig|Dept|Gov|Vol|St|Jan|Feb|Mar|Apr|Aug|Sept|Oct|Nov|Dec)\./gi,
     '$1<DOT>'
   );
 
@@ -508,6 +563,7 @@ function detectSlopHits(maskedText, banlistEntries) {
   const text = String(maskedText || '');
   const entries = Array.isArray(banlistEntries) ? banlistEntries : [];
   const hits = [];
+  const lineStarts = createLineIndex(text);
 
   for (const entry of entries) {
     if (!entry || typeof entry.phrase !== 'string' || !entry.phrase.trim()) continue;
@@ -519,7 +575,7 @@ function detectSlopHits(maskedText, banlistEntries) {
       const start = m.index;
       const matched = m[1];
       const end = start + matched.length;
-      const loc = lineAndColAt(text, start);
+      const loc = lineAndColAt(text, start, lineStarts);
       hits.push({
         phrase,
         matched,
@@ -656,10 +712,20 @@ function mergeFoundryMetrics(localReadability, localSlopHits, foundryResult) {
     );
   }
   if (countsOverridden) {
-    readability.wordsPerSentence =
-      readability.sentenceCount > 0 ? round2(readability.wordCount / readability.sentenceCount) : 0;
-    readability.syllablesPerWord =
-      readability.wordCount > 0 ? round2(readability.syllableCount / readability.wordCount) : 0;
+    const wps = readability.sentenceCount > 0 ? readability.wordCount / readability.sentenceCount : 0;
+    const spw = readability.wordCount > 0 ? readability.syllableCount / readability.wordCount : 0;
+    readability.wordsPerSentence = round2(wps);
+    readability.syllablesPerWord = round2(spw);
+    if (readability.wordCount > 0) {
+      if (!(typeof fk === 'number' && Number.isFinite(fk))) {
+        readability.fleschKincaidGrade = round2(Math.max(0, 0.39 * wps + 11.8 * spw - 15.59));
+      }
+      if (!(typeof ease === 'number' && Number.isFinite(ease))) {
+        readability.fleschReadingEase = round2(
+          Math.max(0, Math.min(100, 206.835 - 1.015 * wps - 84.6 * spw))
+        );
+      }
+    }
   }
 
   const rawHits = p.slopHits || p.slop_hits || p.clicheHits || p.hits || p.matches;
@@ -757,12 +823,13 @@ function checkRegulatedCopyLockContent(maskedText, options = {}) {
   const globalRe = new RegExp(REGULATED_COPY_LOCK_RE.source, 'gi');
   const violations = [];
   const seenSpans = new Set();
+  const lineStarts = createLineIndex(text);
 
   let m;
   while ((m = globalRe.exec(text)) !== null) {
     const start = m.index;
     const matched = m[0];
-    const loc = lineAndColAt(text, start);
+    const loc = lineAndColAt(text, start, lineStarts);
     const key = `${start}:${matched.toLowerCase()}`;
     if (!seenSpans.has(key)) {
       seenSpans.add(key);
@@ -923,12 +990,39 @@ function hasNonEmptyProperty(obj, prop) {
   return true;
 }
 
+function maskMarkdownFencedOnly(rawText) {
+  const lines = String(rawText || '').split('\n');
+  let fenceChar = null;
+  let fenceLen = 0;
+  return lines
+    .map((line) => {
+      const m = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+      if (!fenceChar) {
+        if (m) {
+          fenceChar = m[1][0];
+          fenceLen = m[1].length;
+          return ' '.repeat(line.length);
+        }
+        return line;
+      }
+      const closeRe = new RegExp(`^\\s{0,3}${fenceChar}{${fenceLen},}\\s*$`);
+      if (closeRe.test(line)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      return ' '.repeat(line.length);
+    })
+    .join('\n');
+}
+
 /**
  * JSON-LD (`<script type="application/ld+json">`) syntax, `@context`, `@type`,
- * and Schema.org required-property validation via `schema-org-vocab`.
+ * `@graph` container, and Schema.org required-property validation via `schema-org-vocab`.
  */
-function auditJsonLd(rawText, schemaVocab) {
-  const text = String(rawText || '').replace(/<!--[\s\S]*?-->/g, maskSpanPreservingNewlines);
+function auditJsonLd(rawText, schemaVocab, format = 'html') {
+  const baseText = format === 'markdown' ? maskMarkdownFencedOnly(rawText) : String(rawText || '');
+  const text = baseText.replace(/<!--[\s\S]*?-->/g, maskSpanPreservingNewlines);
+  const lineStarts = createLineIndex(text);
   const validContexts =
     schemaVocab && Array.isArray(schemaVocab.validContexts)
       ? schemaVocab.validContexts
@@ -952,7 +1046,7 @@ function auditJsonLd(rawText, schemaVocab) {
     const typeAttr = String(attrs.type || '').toLowerCase().split(';')[0].trim();
     if (typeAttr !== 'application/ld+json') continue;
 
-    const loc = lineAndColAt(text, m.index);
+    const loc = lineAndColAt(text, m.index, lineStarts);
     const rawJson = m[2].trim();
     const blockEntry = {
       index: blockIndex,
@@ -1003,9 +1097,46 @@ function auditJsonLd(rawText, schemaVocab) {
         errors.push({ block: blockEntry.index, line: loc.line, kind: 'context', message: msg });
       }
 
-      const nodesToValidate = Array.isArray(rootNode['@graph']) ? rootNode['@graph'] : [rootNode];
+      let nodesToValidate;
+      const hasGraph = Object.prototype.hasOwnProperty.call(rootNode, '@graph');
+      if (hasGraph) {
+        const graphVal = rootNode['@graph'];
+        if (Array.isArray(graphVal)) {
+          if (graphVal.length === 0) {
+            const msg = `JSON-LD block #${blockEntry.index} (line ${loc.line}) @graph is empty`;
+            blockEntry.errors.push(msg);
+            errors.push({ block: blockEntry.index, line: loc.line, kind: 'schema', message: msg });
+            continue;
+          }
+          nodesToValidate = graphVal;
+        } else if (graphVal && typeof graphVal === 'object') {
+          nodesToValidate = [graphVal];
+        } else {
+          const msg = `JSON-LD block #${blockEntry.index} (line ${loc.line}) @graph must be an array or object`;
+          blockEntry.errors.push(msg);
+          errors.push({ block: blockEntry.index, line: loc.line, kind: 'schema', message: msg });
+          continue;
+        }
+      } else {
+        nodesToValidate = [rootNode];
+      }
+
       for (const node of nodesToValidate) {
-        if (!node || typeof node !== 'object' || Array.isArray(node)) continue;
+        if (!node || typeof node !== 'object' || Array.isArray(node)) {
+          const msg = `JSON-LD block #${blockEntry.index} (line ${loc.line}) @graph entry must be a JSON object`;
+          blockEntry.errors.push(msg);
+          errors.push({ block: blockEntry.index, line: loc.line, kind: 'schema', message: msg });
+          continue;
+        }
+        if (
+          hasGraph &&
+          hasNonEmptyProperty(node, '@context') &&
+          !isValidSchemaContext(node['@context'], validContexts)
+        ) {
+          const msg = `JSON-LD block #${blockEntry.index} (line ${loc.line}) @graph node has invalid @context (expected Schema.org)`;
+          blockEntry.errors.push(msg);
+          errors.push({ block: blockEntry.index, line: loc.line, kind: 'context', message: msg });
+        }
         const rawType = node['@type'];
         const nodeTypes = Array.isArray(rawType)
           ? rawType.map((t) => String(t || '').trim()).filter(Boolean)
@@ -1120,15 +1251,16 @@ function cleanHeadingText(raw) {
 /**
  * Heading hierarchy audit: single H1, no skipped heading levels (e.g. H1 -> H3), no empty headings.
  */
-function auditHeadings(rawText, format) {
-  const masked = maskNonProseBlocks(rawText, format);
+function auditHeadings(rawText, format, preMasked = null) {
+  const masked = typeof preMasked === 'string' ? preMasked : maskNonProseBlocks(rawText, format);
   const headings = [];
 
   if (format === 'html') {
+    const lineStarts = createLineIndex(masked);
     const re = /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi;
     let m;
     while ((m = re.exec(masked)) !== null) {
-      const loc = lineAndColAt(masked, m.index);
+      const loc = lineAndColAt(masked, m.index, lineStarts);
       headings.push({
         level: Number(m[1]),
         text: cleanHeadingText(m[2]),
@@ -1244,13 +1376,24 @@ function auditHeadings(rawText, format) {
   };
 }
 
-function collectAnchors(rawText, format) {
+function collectAnchors(rawText, format, options = {}) {
   const anchors = new Set();
   const slugCounts = new Map();
-  const headingAudit = auditHeadings(rawText, format);
+  const masked = typeof options.masked === 'string' ? options.masked : maskNonProseBlocks(rawText, format);
+  const headingAudit = options.headingsAudit || auditHeadings(rawText, format, masked);
 
   for (const h of headingAudit.headings) {
-    const base = slugifyHeading(h.text);
+    let headingText = String(h.text || '');
+    const customIdMatch = headingText.match(/\s*\{#([A-Za-z0-9._:-]+)\}\s*$/);
+    if (customIdMatch) {
+      const customId = customIdMatch[1].trim();
+      if (customId) {
+        anchors.add(customId);
+        anchors.add(customId.toLowerCase());
+      }
+      headingText = headingText.slice(0, customIdMatch.index).trim();
+    }
+    const base = slugifyHeading(headingText);
     if (!base) continue;
     const prev = slugCounts.get(base) || 0;
     const slug = prev === 0 ? base : `${base}-${prev}`;
@@ -1258,11 +1401,10 @@ function collectAnchors(rawText, format) {
     anchors.add(slug);
   }
 
-  const masked = maskNonProseBlocks(rawText, format);
-  const idRe = /\b(?:id|name)\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
+  const idRe = /\b(?:id|name)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi;
   let m;
   while ((m = idRe.exec(masked)) !== null) {
-    const idVal = decodeHtmlEntities(m[1] || m[2] || '').trim();
+    const idVal = decodeHtmlEntities(m[1] || m[2] || m[3] || '').trim();
     if (idVal) {
       anchors.add(idVal);
       anchors.add(idVal.toLowerCase());
@@ -1292,8 +1434,14 @@ function normalizeMarkdownHref(rawTarget) {
   return s;
 }
 
-function extractLocalLinks(rawText, format) {
-  const masked = maskNonProseBlocks(rawText, format);
+function maskMarkdownInlineCodeSpans(text) {
+  return String(text || '').replace(/`[^`\n]+`/g, maskSpanPreservingNewlines);
+}
+
+function extractLocalLinks(rawText, format, preMasked = null) {
+  const baseMasked = typeof preMasked === 'string' ? preMasked : maskNonProseBlocks(rawText, format);
+  const masked = format === 'markdown' ? maskMarkdownInlineCodeSpans(baseMasked) : baseMasked;
+  const lineStarts = createLineIndex(masked);
   const links = [];
 
   if (format === 'markdown') {
@@ -1303,7 +1451,7 @@ function extractLocalLinks(rawText, format) {
     while ((m = mdLinkRe.exec(masked)) !== null) {
       const href = normalizeMarkdownHref(m[1]);
       if (!href || isExternalOrSpecialHref(href)) continue;
-      const loc = lineAndColAt(masked, m.index);
+      const loc = lineAndColAt(masked, m.index, lineStarts);
       links.push({ href, line: loc.line, source: 'markdown' });
     }
 
@@ -1312,7 +1460,7 @@ function extractLocalLinks(rawText, format) {
     while ((m = refDefRe.exec(masked)) !== null) {
       const href = normalizeMarkdownHref(m[1]);
       if (!href || isExternalOrSpecialHref(href)) continue;
-      const loc = lineAndColAt(masked, m.index);
+      const loc = lineAndColAt(masked, m.index, lineStarts);
       links.push({ href, line: loc.line, source: 'markdown-ref' });
     }
   }
@@ -1322,7 +1470,7 @@ function extractLocalLinks(rawText, format) {
   let am;
   while ((am = attrRe.exec(masked)) !== null) {
     const attrs = parseHtmlAttributes(am[1]);
-    const loc = lineAndColAt(masked, am.index);
+    const loc = lineAndColAt(masked, am.index, lineStarts);
     for (const key of ['href', 'src']) {
       if (attrs[key] && !isExternalOrSpecialHref(attrs[key])) {
         links.push({ href: attrs[key], line: loc.line, source: `html-${key}` });
@@ -1394,9 +1542,11 @@ function auditLocalLinks(rawText, format, options = {}) {
     : path.resolve(options.cwd || process.cwd());
   const rootDir = path.resolve(options.rootDir || options.cwd || baseDir);
 
-  const links = extractLocalLinks(rawText, format);
-  const selfAnchors = collectAnchors(rawText, format);
+  const preMasked = typeof options.masked === 'string' ? options.masked : maskNonProseBlocks(rawText, format);
+  const links = extractLocalLinks(rawText, format, preMasked);
+  const selfAnchors = collectAnchors(rawText, format, { masked: preMasked, headingsAudit: options.headingsAudit });
   const remoteAnchorCache = new Map();
+  const statCache = new Map();
   const brokenLinks = [];
 
   for (const link of links) {
@@ -1461,11 +1611,18 @@ function auditLocalLinks(rawText, format, options = {}) {
       continue;
     }
 
-    let st;
-    try {
-      assertNoAncestorSymlinks(candidatePath, `linked target (${rawHref})`, rootDir);
-      st = assertNotSymlinkIfExists(candidatePath, `linked target (${rawHref})`);
-    } catch {
+    let statEntry = statCache.get(candidatePath);
+    if (!statEntry) {
+      try {
+        assertNoAncestorSymlinks(candidatePath, `linked target (${rawHref})`, rootDir);
+        const stRes = assertNotSymlinkIfExists(candidatePath, `linked target (${rawHref})`);
+        statEntry = { ok: true, st: stRes };
+      } catch {
+        statEntry = { ok: false, st: null };
+      }
+      statCache.set(candidatePath, statEntry);
+    }
+    if (!statEntry.ok) {
       brokenLinks.push({
         kind: 'symlink-rejected',
         href: rawHref,
@@ -1473,6 +1630,7 @@ function auditLocalLinks(rawText, format, options = {}) {
       });
       continue;
     }
+    const st = statEntry.st;
 
     if (!st) {
       brokenLinks.push({
@@ -1485,7 +1643,7 @@ function auditLocalLinks(rawText, format, options = {}) {
 
     if (decodedAnchor && st.isFile()) {
       const ext = path.extname(candidatePath).toLowerCase();
-      if (['.md', '.markdown', '.mdx', '.html', '.htm'].includes(ext)) {
+      if (['.md', '.markdown', '.mdx', '.html', '.htm', '.xhtml'].includes(ext)) {
         let anchors = remoteAnchorCache.get(candidatePath);
         if (!anchors) {
           try {
@@ -1536,10 +1694,10 @@ function readOptionalJsonInDir(dir, fileName) {
   }
 }
 
-function extractOpeningFold(rawText, format, headings) {
+function extractOpeningFold(rawText, format, headings, preMasked = null) {
   const h1 = headings.find((h) => h.level === 1);
   const h1Text = h1 ? h1.text : '';
-  const masked = maskNonProseBlocks(rawText, format);
+  const masked = typeof preMasked === 'string' ? preMasked : maskNonProseBlocks(rawText, format);
 
   if (format === 'html') {
     const bodyMatch = masked.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
@@ -1722,7 +1880,7 @@ function scoreClarityAndAeo(rawText, format, options = {}) {
   );
   const maxBulletsBeforeContrast = Number(frameworks.maxBulletsBeforeContrast) || 3;
 
-  const fold = extractOpeningFold(rawText, format, headings);
+  const fold = extractOpeningFold(rawText, format, headings, options.masked || null);
   const headlineWords = extractWords(fold.h1Text).length;
   const subheadWords = extractWords(fold.subheadText).length;
   const openingFoldWords = headlineWords + subheadWords;
@@ -2031,7 +2189,7 @@ function auditCopyAndSeo(input = {}) {
   const frameworksDs = loadOfflineDataset('storyteller-positioning-frameworks', datasetOpts);
 
   const masked = maskNonProseBlocks(rawContent, format);
-  const prose = extractPlainProse(rawContent, format);
+  const prose = extractPlainProse(rawContent, format, masked);
 
   const localReadability = computeReadability(prose);
   const localSlopHits = detectSlopHits(masked, banlistDs.data.entries);
@@ -2057,8 +2215,8 @@ function auditCopyAndSeo(input = {}) {
   });
 
   const socialMeta = auditSocialMeta(rawContent, format);
-  const jsonLd = auditJsonLd(rawContent, schemaDs.data);
-  const headings = auditHeadings(rawContent, format);
+  const jsonLd = auditJsonLd(rawContent, schemaDs.data, format);
+  const headings = auditHeadings(rawContent, format, masked);
   const links = auditLocalLinks(rawContent, format, {
     cwd,
     rootDir: input.rootDir || cwd,
@@ -2066,10 +2224,13 @@ function auditCopyAndSeo(input = {}) {
     useLychee: Boolean(input.useLychee),
     enclave: datasetOpts.enclave,
     env,
+    masked,
+    headingsAudit: headings,
   });
 
   const clarityAndAeo = scoreClarityAndAeo(rawContent, format, {
     headingsAudit: headings,
+    masked,
     frameworks: frameworksDs.data,
     ledger,
     pkg,
@@ -2308,6 +2469,7 @@ module.exports = {
   auditSocialMeta,
   auditJsonLd,
   slugifyHeading,
+  collectAnchors,
   auditHeadings,
   auditLocalLinks,
   invokeLycheeOffline,

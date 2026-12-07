@@ -46,6 +46,7 @@ const {
 const {
   APPROVED_REGULATED_PHRASE,
   assertNotProtectedOutputPath,
+  collectAnchors,
   detectFormat,
   maskNonProseBlocks,
 } = require('./copy-seo-lint');
@@ -133,7 +134,7 @@ const KNOWN_FILE_EXT_RE =
 const REGULATED_MARKER_SCRUB_RE = /\b(?:CUI|ITAR|HIPAA[-_ ]?PHI|PCI[-_ ]?PAN|FOUO)\b|SECRET\/\//gi;
 
 const NON_RANK_HASH1_PREFIX_RE =
-  /\b(?:issue|pr|pull\s+request|bug|ticket|task|step|rule|gate|rung|phase|item|stage|part|section|chapter|line|commit|case|test|example|option|slice|wave|sprint|week|day|month|tier|level|priority|p|no\.?|number|fig\.?|figure|table)\s*$/i;
+  /\b(?:issue|pr|pull\s+request|bug|ticket|task|step|rule|gate|rung|phase|item|stage|part|section|chapter|line|commit|case|test|example|option|slice|wave|sprint|week|day|month|tier|level|priority|p|no\.?|number|fig\.?|figure|table|row|col|column|entry|claim|check)\s*$/i;
 
 const ASSERTION_RULES = Object.freeze([
   {
@@ -145,7 +146,7 @@ const ASSERTION_RULES = Object.freeze([
   {
     category: 'multiplier',
     severity: 'high',
-    re: /(?<![A-Za-z0-9._])(?:[2-9]\d*(?:\.\d+)?|1\d+(?:\.\d+)?|1\.\d+)[x×](?![A-Za-z0-9])/gi,
+    re: /(?<![A-Za-z0-9._@])(?:[2-9]\d*(?:\.\d+)?|1\d+(?:\.\d+)?|1\.\d+)[x×](?![A-Za-z0-9])/gi,
     recommendation: 'Cite a verified CLM-XX benchmark in .storyteller.json or replace the multiplier with shipped proof.',
   },
   {
@@ -157,7 +158,7 @@ const ASSERTION_RULES = Object.freeze([
   {
     category: 'benchmark',
     severity: 'high',
-    re: /\b(?:zero[- ]latency|zero[- ]downtime|sub[- ]?(?:millisecond|ms|second)\s*(?:latency|response|p99|p95|startup|boot)?|instantaneous(?:\s+(?:sync|deploy|response|execution|results?))?|millisecond\s+latency)\b|(?:<\s*\d+(?:\.\d+)?\s*(?:ms|μs|us|ns)\b)/gi,
+    re: /\b(?:zero[- ]latency|zero[- ]downtime|sub[- ]?(?:millisecond|ms|second)\s*(?:latency|response|p99|p95|startup|boot)?|instantaneous(?:\s+(?:sync|deploy|response|execution|results?))?|millisecond\s+latency|five[- ]nines|four[- ]nines)\b|(?:(?:<|\b(?:under|below|less\s+than))\s*\d+(?:\.\d+)?\s*(?:ms|μs|us|ns)\b)/gi,
     recommendation: 'Cite a verified CLM-XX reproducible benchmark artifact in .storyteller.json or remove the latency/uptime claim.',
   },
   {
@@ -169,7 +170,7 @@ const ASSERTION_RULES = Object.freeze([
   {
     category: 'superlative',
     severity: 'high',
-    re: /(?<![A-Za-z0-9_/#])#1(?![0-9A-Za-z_-])|\b(?:ranked\s+#?1|number[- ]one|best[- ]in[- ]class|world[- ]class|industry[- ]leading|market[- ]leading|category[- ]leading|most\s+advanced|most\s+powerful|fastest\s+(?:in\s+the\s+(?:world|industry|market)|ever)|only\s+(?:platform|tool|solution|product)\s+that|unrivaled|unmatched|unbeatable|unparalleled)\b/gi,
+    re: /(?<![A-Za-z0-9_/#])#1(?![0-9A-Za-z_-])|\b(?:ranked\s+#?1|number[- ]one|best[- ]in[- ]class|world[- ]class|industry[- ]leading|market[- ]leading|category[- ]leading|top[- ]rated|first[- ]ever|most\s+advanced|most\s+powerful|fastest\s+(?:in\s+the\s+(?:world|industry|market)|ever)|only\s+(?:platform|tool|solution|product)\s+that|unrivaled|unmatched|unbeatable|unparalleled)\b/gi,
     recommendation: 'Cut unbacked superlative or cite a verified CLM-XX comparison in .storyteller.json.',
   },
 ]);
@@ -272,8 +273,27 @@ function resolveOutputFile(outPath, cwd = process.cwd()) {
   return resolved;
 }
 
-function lineAndColAt(text, index) {
+function createLineIndex(text) {
+  const src = String(text || '');
+  const lineStarts = [0];
+  for (let i = 0; i < src.length; i += 1) {
+    if (src.charCodeAt(i) === 10) lineStarts.push(i + 1);
+  }
+  return lineStarts;
+}
+
+function lineAndColAt(text, index, lineStarts = null) {
   const safeIdx = Math.max(0, Math.min(index, text.length));
+  if (Array.isArray(lineStarts) && lineStarts.length > 0) {
+    let lo = 0;
+    let hi = lineStarts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lineStarts[mid] <= safeIdx) lo = mid;
+      else hi = mid - 1;
+    }
+    return { line: lo + 1, column: safeIdx - lineStarts[lo] + 1 };
+  }
   const prefix = text.slice(0, safeIdx);
   const lastNl = prefix.lastIndexOf('\n');
   let line = 1;
@@ -289,8 +309,9 @@ function maskSpanPreservingNewlines(segment) {
 }
 
 /**
- * Strip surrounding delimiters and trailing line/anchor qualifiers (`#L1-L20`, `:42`, `:10-20`)
- * from a candidate evidence path token while keeping Windows drive prefixes intact for rejection.
+ * Strip surrounding delimiters and trailing `:line` qualifiers while preserving
+ * cross-file `#anchor` / `#L1-L20` references for anchor verification and keeping
+ * Windows drive prefixes intact for explicit rejection.
  */
 function normalizeEvidenceToken(rawToken) {
   let tok = String(rawToken || '').trim();
@@ -306,23 +327,24 @@ function normalizeEvidenceToken(rawToken) {
     return tok.replace(/:+$/, '');
   }
 
-  // Strip #anchor or #L10-L20
   const hashIdx = tok.indexOf('#');
-  if (hashIdx > 0) {
-    tok = tok.slice(0, hashIdx);
-  }
-  // Strip trailing :line or :line-line or :line:col
-  tok = tok.replace(/:\d+(?:[:-]\d+)*$/, '');
-  tok = tok.replace(/:+$/, '');
-  return tok.trim();
+  let filePart = hashIdx > 0 ? tok.slice(0, hashIdx) : tok;
+  const anchorPart = hashIdx > 0 ? tok.slice(hashIdx + 1).trim() : '';
+
+  // Strip trailing :line or :line-line or :line:col from filePart
+  filePart = filePart.replace(/:\d+(?:[:-]\d+)*$/, '').replace(/:+$/, '').trim();
+  if (!filePart) return '';
+  return anchorPart ? `${filePart}#${anchorPart}` : filePart;
 }
 
 function isLikelyPathCitation(token, repoRoot = null) {
   if (!token) return false;
-  const norm = token.replace(/\\/g, '/');
+  const hashIdx = token.indexOf('#');
+  const pathOnly = hashIdx > 0 ? token.slice(0, hashIdx) : token;
+  const norm = pathOnly.replace(/\\/g, '/');
 
   // Always capture traversal or absolute paths so they are explicitly flagged/rejected
-  if (norm.startsWith('/') || WINDOWS_ABS_RE.test(token) || norm.split('/').includes('..')) {
+  if (norm.startsWith('/') || WINDOWS_ABS_RE.test(pathOnly) || norm.split('/').includes('..')) {
     return true;
   }
 
@@ -426,11 +448,15 @@ function extractEvidenceCitations(shippedEvidence, repoRoot = null) {
   return citations;
 }
 
+const ANCHOR_DOC_EXTS = new Set(['.md', '.markdown', '.mdx', '.html', '.htm', '.xhtml']);
+const LINE_RANGE_ANCHOR_RE = /^L(\d+)(?:-L?(\d+))?$/i;
+
 /**
- * Verify a single `shippedEvidence` citation against `repoRoot` using `lib/fs-safe.js`.
+ * Verify a single `shippedEvidence` citation (including optional `#anchor` or `#L10-L25`
+ * cross-file reference) against `repoRoot` using `lib/fs-safe.js`.
  * Never follows symlinks or resolves paths outside `repoRoot`.
  */
-function verifyEvidenceCitation(citation, repoRoot) {
+function verifyEvidenceCitation(citation, repoRoot, anchorCache = null) {
   const raw = String(citation || '').trim();
   const rootResolved = path.resolve(repoRoot);
 
@@ -444,7 +470,11 @@ function verifyEvidenceCitation(citation, repoRoot) {
     };
   }
 
-  if (raw.startsWith('/') || WINDOWS_ABS_RE.test(raw)) {
+  const hashIdx = raw.indexOf('#');
+  const rawPathPart = hashIdx > 0 ? raw.slice(0, hashIdx).trim() : raw;
+  const rawAnchorPart = hashIdx > 0 ? raw.slice(hashIdx + 1).trim() : '';
+
+  if (rawPathPart.startsWith('/') || WINDOWS_ABS_RE.test(rawPathPart)) {
     return {
       citation: sanitizeText(raw, 120) || '[redacted-absolute-path]',
       exists: false,
@@ -454,7 +484,7 @@ function verifyEvidenceCitation(citation, repoRoot) {
     };
   }
 
-  if (hasPathTraversalSegment(raw)) {
+  if (hasPathTraversalSegment(rawPathPart)) {
     return {
       citation: sanitizeText(raw, 120),
       exists: false,
@@ -464,7 +494,7 @@ function verifyEvidenceCitation(citation, repoRoot) {
     };
   }
 
-  const normalized = raw.replace(/\\/g, '/').replace(/\/+$/, '');
+  const normalized = rawPathPart.replace(/\\/g, '/').replace(/\/+$/, '');
   const resolved = path.resolve(rootResolved, normalized);
   const rel = path.relative(rootResolved, resolved);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
@@ -477,29 +507,85 @@ function verifyEvidenceCitation(citation, repoRoot) {
     };
   }
 
+  const displayRel = rel.replace(/\\/g, '/');
+  const displayCitation = rawAnchorPart ? `${displayRel}#${rawAnchorPart}` : displayRel;
+
   try {
     assertNoAncestorSymlinks(resolved, 'shippedEvidence', rootResolved);
     const st = assertNotSymlinkIfExists(resolved, 'shippedEvidence');
     if (!st) {
       return {
-        citation: rel.replace(/\\/g, '/'),
+        citation: displayCitation,
         exists: false,
         kind: null,
         reason: 'missing-artifact',
-        detail: `Cited shippedEvidence path does not exist: ${rel.replace(/\\/g, '/')}`,
+        detail: `Cited shippedEvidence path does not exist: ${displayRel}`,
       };
     }
     if (!st.isFile() && !st.isDirectory()) {
       return {
-        citation: rel.replace(/\\/g, '/'),
+        citation: displayCitation,
         exists: false,
         kind: 'other',
         reason: 'non-regular-artifact',
-        detail: `Cited shippedEvidence path is not a regular file or directory: ${rel.replace(/\\/g, '/')}`,
+        detail: `Cited shippedEvidence path is not a regular file or directory: ${displayRel}`,
       };
     }
+
+    if (rawAnchorPart && st.isFile()) {
+      let decodedAnchor = rawAnchorPart;
+      try {
+        decodedAnchor = decodeURIComponent(rawAnchorPart);
+      } catch {
+        decodedAnchor = rawAnchorPart;
+      }
+      if (CONTROL_CHAR_RE.test(decodedAnchor)) {
+        return {
+          citation: sanitizeText(displayCitation, 120),
+          exists: false,
+          kind: 'file',
+          reason: 'invalid-citation',
+          detail: 'Evidence anchor contains control characters',
+        };
+      }
+
+      const lineMatch = LINE_RANGE_ANCHOR_RE.exec(decodedAnchor);
+      const ext = path.extname(resolved).toLowerCase();
+      if (lineMatch) {
+        const startLine = Number(lineMatch[1]);
+        const endLine = lineMatch[2] ? Number(lineMatch[2]) : startLine;
+        const content = readRegularFileBounded(resolved, MAX_TARGET_BYTES, 'shippedEvidence', rootResolved);
+        const lineCount = content.split('\n').length;
+        if (startLine < 1 || endLine < startLine || endLine > lineCount) {
+          return {
+            citation: displayCitation,
+            exists: false,
+            kind: 'file',
+            reason: 'invalid-line-anchor',
+            detail: `Cited line range #${decodedAnchor} is out of bounds for ${displayRel} (${lineCount} lines)`,
+          };
+        }
+      } else if (ANCHOR_DOC_EXTS.has(ext)) {
+        let anchors = anchorCache ? anchorCache.get(resolved) : null;
+        if (!anchors) {
+          const content = readRegularFileBounded(resolved, MAX_TARGET_BYTES, 'shippedEvidence', rootResolved);
+          anchors = collectAnchors(content, detectFormat(resolved, content));
+          if (anchorCache) anchorCache.set(resolved, anchors);
+        }
+        if (!anchors.has(decodedAnchor) && !anchors.has(decodedAnchor.toLowerCase())) {
+          return {
+            citation: displayCitation,
+            exists: false,
+            kind: 'file',
+            reason: 'missing-anchor',
+            detail: `Cited anchor "#${decodedAnchor}" not found in ${displayRel}`,
+          };
+        }
+      }
+    }
+
     return {
-      citation: rel.replace(/\\/g, '/'),
+      citation: displayCitation,
       exists: true,
       kind: st.isDirectory() ? 'directory' : 'file',
       reason: null,
@@ -509,12 +595,12 @@ function verifyEvidenceCitation(citation, repoRoot) {
     const msg = err && err.message ? err.message : String(err);
     const isSymlink = /symlink/i.test(msg);
     return {
-      citation: rel.replace(/\\/g, '/'),
+      citation: displayCitation,
       exists: false,
       kind: null,
       reason: isSymlink ? 'symlink-rejected' : 'fs-error',
       detail: isSymlink
-        ? `Refusing symlink in shippedEvidence: ${rel.replace(/\\/g, '/')}`
+        ? `Refusing symlink in shippedEvidence: ${displayRel}`
         : `Failed to verify shippedEvidence: ${sanitizeText(msg, 120)}`,
     };
   }
@@ -548,6 +634,7 @@ function verifyClaimsRegistry(ledger, repoRoot) {
   const unverifiedClaims = [];
   const claimMap = new Map();
   const verifiedLiveClaimIds = new Set();
+  const anchorCache = new Map();
 
   for (let idx = 0; idx < claims.length; idx += 1) {
     const entry = claims[idx];
@@ -592,7 +679,7 @@ function verifyClaimsRegistry(ledger, repoRoot) {
       staleEvidence.push(issue);
     } else {
       for (const cit of citations) {
-        const res = verifyEvidenceCitation(cit, repoRoot);
+        const res = verifyEvidenceCitation(cit, repoRoot, anchorCache);
         if (res.exists) {
           verifiedArtifacts.push({ citation: res.citation, kind: res.kind });
         } else {
@@ -728,7 +815,7 @@ function prepareScannableCopy(rawText, format) {
     .replace(/`[^`\n]+`/g, maskSpanPreservingNewlines)
     .replace(/<[^>]+>/g, maskSpanPreservingNewlines)
     .replace(/\]\(([^)\n]+)\)/g, (full, urlPart) => `](${' '.repeat(urlPart.length)})`)
-    .replace(/^\s*\[[^\]]+\]:\s+\S+.*$/gm, maskSpanPreservingNewlines)
+    .replace(/^[ \t]*\[[^\]]+\]:[ \t]+\S+.*$/gm, maskSpanPreservingNewlines)
     .replace(/https?:\/\/[^\s)>"']+/gi, maskSpanPreservingNewlines);
 
   return masked;
@@ -749,13 +836,64 @@ function extractFootnoteClaimIds(rawText) {
   return footnotes;
 }
 
-function findCitedClaimIdsNearLine(rawLines, lineNumber, footnoteMap) {
-  const idx = Math.max(0, lineNumber - 1);
-  const windowLines = [rawLines[idx] || ''];
-  // Allow citation on the immediately following continuation line (e.g., bullet sub-line)
-  if (idx + 1 < rawLines.length && rawLines[idx + 1].trim() !== '') {
-    windowLines.push(rawLines[idx + 1]);
+function buildHtmlRowLineRanges(rawLines) {
+  const ranges = new Map();
+  let openStart = -1;
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const line = rawLines[i] || '';
+    const hasOpen = /<tr\b/i.test(line);
+    const hasClose = /<\/tr\s*>/i.test(line);
+    if (hasOpen && hasClose) {
+      ranges.set(i, { startIdx: i, endIdx: i });
+      openStart = -1;
+    } else if (hasOpen) {
+      openStart = i;
+    } else if (hasClose && openStart !== -1) {
+      for (let k = openStart; k <= i; k += 1) {
+        ranges.set(k, { startIdx: openStart, endIdx: i });
+      }
+      openStart = -1;
+    }
   }
+  return ranges;
+}
+
+const NEW_BLOCK_OR_ITEM_RE =
+  /^\s*(?:\||#{1,6}\s|(?:[-*+]|\d+\.)\s+|\[\^[^\]]+\]:|<(?:tr|li|p|h[1-6]|div|section|article|table|thead|tbody|blockquote)\b)/i;
+const EXPLICIT_CITATION_CONT_RE =
+  /^\s*(?:\(?CLM-\d{1,6}\b|\[\^[^\]]+\]|backed\s+by\s+CLM-|evidence\s*:|source\s*:)/i;
+const COMPLETED_LINE_END_RE = /(?:[.!?][)"'\]*]*\s*$|<\/(?:p|li|tr|td|th|h[1-6]|div)>\s*$)/i;
+
+function findCitedClaimIdsNearLine(rawLines, lineNumber, footnoteMap, htmlRowRanges = null) {
+  const idx = Math.max(0, lineNumber - 1);
+  const currentLine = rawLines[idx] || '';
+  let windowLines;
+
+  const rowRange = htmlRowRanges ? htmlRowRanges.get(idx) : null;
+  if (rowRange) {
+    // Scope strictly to the enclosing HTML <tr>...</tr> row (handles multi-line <tr> cells
+    // without ever bleeding citations from adjacent <tr> rows).
+    windowLines = rawLines.slice(rowRange.startIdx, rowRange.endIdx + 1);
+  } else if (/^\s*\|/.test(currentLine)) {
+    // Markdown table row: scope strictly to this single table row.
+    windowLines = [currentLine];
+  } else {
+    windowLines = [currentLine];
+    // Allow citation on the immediately following continuation line ONLY when it is truly a
+    // continuation (not a new table row, list item, heading, HTML block, or independent sentence).
+    if (idx + 1 < rawLines.length) {
+      const nextLine = rawLines[idx + 1] || '';
+      const nextTrimmed = nextLine.trim();
+      if (nextTrimmed !== '' && !NEW_BLOCK_OR_ITEM_RE.test(nextLine)) {
+        const isExplicitCont = EXPLICIT_CITATION_CONT_RE.test(nextLine);
+        const currentEnded = COMPLETED_LINE_END_RE.test(currentLine);
+        if (isExplicitCont || !currentEnded) {
+          windowLines.push(nextLine);
+        }
+      }
+    }
+  }
+
   const combined = windowLines.join(' ');
   const found = new Set();
 
@@ -764,10 +902,10 @@ function findCitedClaimIdsNearLine(rawLines, lineNumber, footnoteMap) {
     found.add(id.toUpperCase());
   }
 
-  // Also resolve Markdown footnote citations like [^fn1] on the same line
+  // Also resolve Markdown footnote citations like [^fn1] within the scoped lines
   const fnRe = /\[\^([^\]]+)\]/g;
   let fm;
-  while ((fm = fnRe.exec(rawLines[idx] || '')) !== null) {
+  while ((fm = fnRe.exec(combined)) !== null) {
     const mapped = footnoteMap.get(fm[1].trim());
     if (mapped) {
       for (const id of mapped) found.add(id);
@@ -775,6 +913,62 @@ function findCitedClaimIdsNearLine(rawLines, lineNumber, footnoteMap) {
   }
 
   return [...found];
+}
+
+function extractNumericValuesForCategory(category, text) {
+  const src = String(text || '');
+  const values = [];
+  if (category === 'multiplier') {
+    const re = /(?<![A-Za-z0-9._@])(\d+(?:\.\d+)?)[x×](?![A-Za-z0-9])/gi;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n)) values.push(n);
+    }
+  } else if (category === 'percentage') {
+    const re = /(?<![A-Za-z0-9.])(\d{1,3}(?:\.\d+)?)%/g;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n)) values.push(n);
+    }
+  } else if (category === 'benchmark') {
+    const re = /(\d+(?:\.\d+)?)\s*(ms|μs|us|ns)\b/gi;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      const rawNum = Number(m[1]);
+      const unit = m[2].toLowerCase();
+      if (!Number.isFinite(rawNum)) continue;
+      const ms = unit === 'ms' ? rawNum : unit === 'ns' ? rawNum * 1e-6 : rawNum * 1e-3;
+      values.push(ms);
+    }
+  }
+  return values;
+}
+
+function hasClaimQuantitativeMismatch(hit, liveCitedIds, claimMap) {
+  if (!['multiplier', 'percentage', 'benchmark'].includes(hit.category)) {
+    return false;
+  }
+  const hitVals = extractNumericValuesForCategory(hit.category, hit.match);
+  if (hitVals.length === 0) return false;
+  const targetVal = hitVals[0];
+
+  let sawExplicitClaimNumbers = false;
+  for (const id of liveCitedIds) {
+    const rec = claimMap.get(id);
+    const claimText = rec && rec.entry && typeof rec.entry.claim === 'string' ? rec.entry.claim : '';
+    const claimVals = extractNumericValuesForCategory(hit.category, claimText);
+    if (claimVals.length === 0) {
+      // Cited claim is qualitative (no conflicting numeric value of this category)
+      return false;
+    }
+    sawExplicitClaimNumbers = true;
+    if (claimVals.some((v) => Math.abs(v - targetVal) <= 1e-6)) {
+      return false;
+    }
+  }
+  return sawExplicitClaimNumbers;
 }
 
 function buildSafeExcerpt(rawLine, column) {
@@ -793,6 +987,8 @@ function scanCopyAssertions(rawText, format, claimsAudit, options = {}) {
   const raw = String(rawText || '');
   const rawLines = raw.split('\n');
   const masked = prepareScannableCopy(raw, format);
+  const lineStarts = createLineIndex(masked);
+  const htmlRowRanges = buildHtmlRowLineRanges(rawLines);
   const footnoteMap = extractFootnoteClaimIds(raw);
 
   const enclave = String(options.enclave || 'commercial').trim().toLowerCase();
@@ -814,7 +1010,7 @@ function scanCopyAssertions(rawText, format, claimsAudit, options = {}) {
         if (NON_RANK_HASH1_PREFIX_RE.test(before)) continue;
       }
 
-      const loc = lineAndColAt(masked, start);
+      const loc = lineAndColAt(masked, start, lineStarts);
       candidates.push({
         category: rule.category,
         severity:
@@ -873,7 +1069,7 @@ function scanCopyAssertions(rawText, format, claimsAudit, options = {}) {
   const backedAssertions = [];
 
   for (const hit of deduped) {
-    const citedIds = findCitedClaimIdsNearLine(rawLines, hit.line, footnoteMap);
+    const citedIds = findCitedClaimIdsNearLine(rawLines, hit.line, footnoteMap, htmlRowRanges);
     const liveCited = citedIds.filter((id) => claimsAudit.verifiedLiveClaimIds.has(id));
     const excerpt = buildSafeExcerpt(rawLines[hit.line - 1] || '', hit.column);
 
@@ -893,6 +1089,20 @@ function scanCopyAssertions(rawText, format, claimsAudit, options = {}) {
     }
 
     if (liveCited.length > 0) {
+      if (hasClaimQuantitativeMismatch(hit, liveCited, claimsAudit.claimMap)) {
+        unbackedAssertions.push({
+          category: hit.category,
+          severity: hit.severity,
+          match: hit.match,
+          line: hit.line,
+          column: hit.column,
+          excerpt,
+          reason: 'cited-claim-value-mismatch',
+          citedClaimIds: citedIds,
+          recommendation: `Copy value "${hit.match}" mismatches cited ${liveCited.join(', ')} in .storyteller.json; align copy with shipped proof.`,
+        });
+        continue;
+      }
       backedAssertions.push({
         category: hit.category,
         match: hit.match,

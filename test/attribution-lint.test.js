@@ -501,6 +501,202 @@ test('Phase 3.5 red-team regressions: ya29./multi-line PEM scrubbing, --out cwd 
   assert.ok(Buffer.byteLength(bigSummary, 'utf8') < MAX_COMPACT_BYTES);
 });
 
+test('Tier 1 edge cases: JSX/SPA link formats, query strings after URL fragments, protocol-relative URLs, and multi-level subdomains', (t) => {
+  const { workDir } = makeTempWorkspace(t);
+  writeFileRel(workDir, '.storyteller.json', JSON.stringify(makeSampleLedger(), null, 2));
+
+  // 1. JSX / SPA link formats (.tsx): React Router <Link>/<NavLink>, Next.js <Link href={...}>,
+  //    template literal hrefs, router object literals, Vue <router-link>/<NuxtLink>, className,
+  //    arrow-function onClick props, JSX comments, and dynamic non-literal variables
+  const jsxSurface = `
+import React from 'react';
+export function Hero() {
+  const dynamicTarget = '/dynamic';
+  return (
+    <section>
+      {/* <Link to="/commented?utm_source=ignored">Commented Out</Link> */}
+      <Link to="/docs">Clean Docs</Link>
+      <Link to={dynamicTarget}>Dynamic Route</Link>
+      <Link to="/pricing?utm_source=nav&utm_medium=header">Polluted React Router Link</Link>
+      <NavLink to={'/features?utm_campaign=sidebar'}>Polluted NavLink</NavLink>
+      <Link to={{ pathname: '/billing', search: '?utm_source=card' }}>Polluted Router Object</Link>
+      <Link to={{ pathname: '/plans', query: { utm_medium: 'menu' } }}>Polluted Query Object</Link>
+      <router-link to="/vue-pricing?utm_source=vue_nav">Polluted Vue Link</router-link>
+      <NuxtLink to="/nuxt-docs">Clean Nuxt Link</NuxtLink>
+      <Link
+        href={"https://thecrewis.here/storyteller?utm_source=web&utm_medium=hero&utm_campaign=storyteller_v01_launch"}
+        className="btn-primary"
+        onClick={() => window.track('hero')}
+        data-event="install_all_completed"
+      >
+        Get Started
+      </Link>
+      <a
+        href={\`https://thecrewis.here/install?utm_source=web&utm_medium=cta&utm_campaign=storyteller_v01_launch\`}
+        className="primary-cta"
+        data-ph-capture-attribute="install_all_completed"
+      >
+        Install Now
+      </a>
+      <Button className="hero-cta" onClick={() => track()}>Missing Event CTA</Button>
+    </section>
+  );
+}
+`;
+
+  const jsxReport = attributionLint.auditAttribution({
+    content: jsxSurface,
+    filePath: 'src/Hero.tsx',
+    cwd: workDir,
+    campaignId: 'CMP-01',
+    requireUtm: true,
+    checkEvents: true,
+  });
+
+  assert.equal(jsxReport.format, 'jsx');
+  assert.equal(jsxReport.internalUtmPollution.count, 5, JSON.stringify(jsxReport.internalUtmPollution.findings));
+  const jsxInternalHrefs = jsxReport.internalUtmPollution.findings.map((f) => f.href);
+  assert.ok(jsxInternalHrefs.includes('/pricing?utm_source=nav&utm_medium=header'));
+  assert.ok(jsxInternalHrefs.includes('/features?utm_campaign=sidebar'));
+  assert.ok(jsxInternalHrefs.includes('/billing?utm_source=card'));
+  assert.ok(jsxInternalHrefs.includes('/plans?utm_medium=menu'));
+  assert.ok(jsxInternalHrefs.includes('/vue-pricing?utm_source=vue_nav'));
+  assert.equal(jsxInternalHrefs.some((h) => h.includes('commented')), false);
+  // Both external JSX CTAs (expression string + template literal) have clean UTMs and matching events
+  assert.equal(jsxReport.utmHygiene.passed, true, JSON.stringify(jsxReport.utmHygiene.findings));
+  assert.equal(jsxReport.ctaEvents.primaryCtaCount, 3);
+  assert.equal(jsxReport.ctaEvents.matchedCount, 2);
+  assert.equal(jsxReport.ctaEvents.errorCount, 1);
+  assert.equal(jsxReport.ctaEvents.findings[0].kind, 'cta-missing-event-hook');
+  assert.equal(jsxReport.ctaEvents.findings[0].tag, 'button');
+
+  // Verify HTML <link rel="stylesheet"> and <link rel="canonical"> in <head> are NOT treated as CTAs
+  const htmlWithHeadLink = `<!doctype html>
+<html><head>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="canonical" href="https://thecrewis.here/storyteller">
+</head><body>
+  <a class="btn-primary" href="https://thecrewis.here/storyteller?utm_source=web&utm_medium=hero&utm_campaign=storyteller_v01_launch" data-event="install_all_completed">Get Started</a>
+</body></html>`;
+  const headLinkReport = attributionLint.auditAttribution({
+    content: htmlWithHeadLink,
+    filePath: 'index.html',
+    cwd: workDir,
+    campaignId: 'CMP-01',
+    requireUtm: true,
+    checkEvents: true,
+  });
+  assert.equal(headLinkReport.summary.passed, true, JSON.stringify(headLinkReport.utmHygiene.findings));
+  assert.equal(headLinkReport.summary.totalLinks, 1);
+
+  // 2. Query strings after URL fragments (`#...`)
+  const fragSecrets = makeSyntheticSecrets();
+  const fragMd = [
+    '# Fragment Query Cases',
+    '',
+    // Clean external CTA with UTMs BEFORE fragment
+    '[Clean Hero](https://thecrewis.here/storyteller?utm_source=github&utm_medium=readme&utm_campaign=storyteller_v01_launch#pricing)',
+    // Clean SPA hash route and anchor (no UTMs)
+    '[SPA Route](#/pricing)',
+    '[Clean Anchor](#overview)',
+    // External CTA with UTMs AFTER fragment (must flag utm-after-fragment)
+    '[Broken Fragment CTA](https://thecrewis.here/storyteller#pricing?utm_source=github&utm_medium=readme&utm_campaign=storyteller_v01_launch)',
+    // External CTA with drifted UTMs + secret AFTER fragment
+    `[Drifted Fragment CTA](https://thecrewis.here/go#hero?UTM_Source=GitHub&utm_campaign=wrong_slug&access_token=${fragSecrets.ghp})`,
+    // Internal paths & SPA hash routes & anchor polluted AFTER fragment
+    '[Internal Frag](/docs#install?utm_source=nav)',
+    '[Hash Route Polluted](#/pricing?utm_source=spa_nav)',
+    '[Hashbang Polluted](#!/docs?utm_medium=sidebar)',
+    '[Anchor Polluted](#pricing?utm_campaign=inline)',
+  ].join('\n');
+
+  const fragReport = attributionLint.auditAttribution({
+    content: fragMd,
+    filePath: 'fragments.md',
+    cwd: workDir,
+    campaignId: 'CMP-01',
+    requireUtm: true,
+  });
+
+  assert.equal(fragReport.internalUtmPollution.count, 4, JSON.stringify(fragReport.internalUtmPollution.findings));
+  const fragUtmKinds = fragReport.utmHygiene.findings.map((f) => f.kind);
+  assert.equal(fragUtmKinds.filter((k) => k === 'utm-after-fragment').length, 2);
+  assert.ok(fragUtmKinds.includes('utm-mixed-case-key'));
+  assert.ok(fragUtmKinds.includes('utm-missing-required'));
+  assert.ok(fragUtmKinds.includes('utm-campaign-mismatch'));
+  // Clean hero CTA (line 3) must NOT produce any error
+  assert.equal(fragReport.utmHygiene.findings.some((f) => f.line === 3), false);
+  // Secret after fragment must be scrubbed
+  assert.equal(JSON.stringify(fragReport).includes(fragSecrets.ghp), false);
+
+  // 3. Protocol-relative URLs (`//host/...`)
+  assert.equal(attributionLint.classifyHref('//app.thecrewis.here/start'), 'external');
+  assert.equal(attributionLint.classifyHref('///local/path'), 'internal');
+  assert.equal(attributionLint.classifyHref('//'), 'internal');
+
+  const protoRelMd = [
+    '# Protocol-Relative Links',
+    '',
+    '[Install CLI](//app.thecrewis.here/storyteller?utm_source=web&utm_medium=hero&utm_campaign=storyteller_v01_launch)',
+    '[![Badge](//img.shields.io/badge/tests-passing-green)](//img.shields.io/badge/tests-passing-green)',
+    '[Missing UTM CTA](//app.thecrewis.here/signup)',
+    '[Drifted Proto CTA](//app.thecrewis.here/try?UTM_Source=Web&utm_medium=&utm_campaign=wrong)',
+  ].join('\n');
+
+  const protoReport = attributionLint.auditAttribution({
+    content: protoRelMd,
+    filePath: 'proto.md',
+    cwd: workDir,
+    campaignId: 'CMP-01',
+    requireUtm: true,
+  });
+
+  assert.equal(protoReport.internalUtmPollution.count, 0);
+  assert.equal(protoReport.summary.externalLinks, 4);
+  // Line 3 (valid protocol-relative CTA) and line 4 (badge host) must produce zero findings
+  assert.equal(protoReport.utmHygiene.findings.some((f) => f.line === 3 || f.line === 4), false);
+  // Line 5 (missing UTMs) and line 6 (drifted UTMs) must be flagged
+  assert.ok(protoReport.utmHygiene.findings.some((f) => f.line === 5 && f.kind === 'utm-missing-required'));
+  assert.ok(protoReport.utmHygiene.findings.some((f) => f.line === 6 && f.kind === 'utm-mixed-case-key'));
+  assert.ok(protoReport.utmHygiene.findings.some((f) => f.line === 6 && f.kind === 'utm-empty-value'));
+  assert.ok(protoReport.utmHygiene.findings.some((f) => f.line === 6 && f.kind === 'utm-campaign-mismatch'));
+
+  // 4. Multi-level subdomains (valid, port/no-slash query, uppercase host, protocol-relative, utm_ in host/path)
+  const subdomainMd = [
+    '# Multi-Level Subdomain Links',
+    '',
+    '[EU Staging](https://docs.v2.eu-west-1.app.thecrewis.here/install?utm_source=docs&utm_medium=nav&utm_campaign=storyteller_v01_launch)',
+    '[UK Port Root](https://a.b.c.example.co.uk:8443?utm_source=web&utm_medium=hero&utm_campaign=storyteller_v01_launch)',
+    '[Upper Host](https://App.US-East.Staging.Example.Co.UK/start?utm_source=web&utm_medium=cta&utm_campaign=storyteller_v01_launch)',
+    '[Proto Sub](//cdn.assets.us-west-2.example.co.uk/launch?utm_source=web&utm_medium=hero&utm_campaign=storyteller_v01_launch)',
+    // Benign non-CTA link whose subdomain/path contains "utm_" must NOT false-positive
+    '[Docs Reference](https://utm_tracker.eu.staging.example.com/utm_guide)',
+  ].join('\n');
+
+  const subdomainClean = attributionLint.auditAttribution({
+    content: subdomainMd,
+    filePath: 'subdomains.md',
+    cwd: workDir,
+    campaignId: 'CMP-01',
+  });
+  assert.equal(subdomainClean.summary.passed, true, JSON.stringify(subdomainClean.utmHygiene.findings));
+  assert.equal(subdomainClean.summary.externalLinks, 5);
+  assert.equal(subdomainClean.utmHygiene.linksWithUtm, 4);
+  assert.equal(subdomainClean.utmHygiene.warningCount, 0);
+
+  // Multi-level subdomain with drifted UTM & fragment query fails cleanly
+  const subdomainBad = attributionLint.auditAttribution({
+    content: '[Get Started](https://a.b.c.d.example.co.uk/app#cta?utm_source=web&utm_medium=hero&utm_campaign=wrong)',
+    filePath: 'sub-bad.md',
+    cwd: workDir,
+    campaignId: 'CMP-01',
+  });
+  assert.equal(subdomainBad.summary.passed, false);
+  const subBadKinds = new Set(subdomainBad.utmHygiene.findings.map((f) => f.kind));
+  assert.ok(subBadKinds.has('utm-after-fragment'));
+  assert.ok(subBadKinds.has('utm-campaign-mismatch'));
+});
+
 test('static invariant: engine/attribution-lint.js performs zero network calls and zero child_process spawns', () => {
   const src = fs.readFileSync(ATTRIBUTION_CLI_PATH, 'utf8');
   assert.doesNotMatch(src, /\brequire\(\s*['"](?:node:)?(?:http|https|http2|dgram|tls|child_process)['"]\s*\)/);

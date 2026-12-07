@@ -1371,3 +1371,372 @@ test('adversarial hardening: out-of-range HTML entities, multi-byte 8 KiB cap en
     }
   }
 });
+
+// ============================================================================
+// 7. Tier 1 Edge-Case Integration: Cross-file anchors, JSON-LD @graph, mixed tables
+// ============================================================================
+
+test('Tier 1 edge cases: cross-file anchor references in copy-seo-lint.js and claim-parity.js', (t) => {
+  const { crewDir, fixtureDir } = makeTempWorkspace(t);
+  const env = makeIsolatedEnv(crewDir);
+
+  writeFileRel(
+    fixtureDir,
+    'docs/guide.md',
+    [
+      '# Verification Guide',
+      '',
+      '## Local Verification',
+      '',
+      'Run deterministic checks offline.',
+      '',
+      '## Overview',
+      '',
+      'First overview section.',
+      '',
+      '## Overview',
+      '',
+      'Second duplicate overview section.',
+      '',
+      '## Custom Anchor Heading {#custom-setup}',
+      '',
+      'Uses an explicit Markdown heading ID.',
+    ].join('\n')
+  );
+
+  writeFileRel(
+    fixtureDir,
+    'docs/spec.html',
+    `<!doctype html>
+<html><body>
+  <h1>Architecture Spec</h1>
+  <section id="arch-overview"><h2>Architecture Overview</h2><p>Local-only pipeline.</p></section>
+  <div id=fast-path><p>Fast path details.</p></div>
+</body></html>`
+  );
+
+  writeFileRel(fixtureDir, 'src/auditor.js', 'line1\nline2\nline3\nline4\n');
+
+  // 1. copy-seo-lint: cross-file MD -> MD (standard, duplicate, custom {#id}, query+anchor),
+  //    MD -> HTML (quoted & unquoted id), inline code ignored, plus missing cross-file anchors
+  const crossRefMd = writeFileRel(
+    fixtureDir,
+    'docs/index.md',
+    [
+      '# Docs Index',
+      '',
+      '- [Local](./guide.md#local-verification)',
+      '- [Dup Heading](./guide.md#overview-1)',
+      '- [Custom ID](./guide.md#custom-setup)',
+      '- [Query + Anchor](./guide.md?tab=cli#local-verification)',
+      '- [HTML Quoted ID](./spec.html#arch-overview)',
+      '- [HTML Unquoted ID](./spec.html#fast-path)',
+      '- Inline code must be ignored: `[Ghost](./guide.md#not-real)`',
+      '- [Missing MD Anchor](./guide.md#ghost-heading)',
+      '- [Missing HTML Anchor](./spec.html#missing-id)',
+    ].join('\n')
+  );
+
+  const mdAudit = copySeoLint.auditFile(crossRefMd, {
+    cwd: fixtureDir,
+    rootDir: fixtureDir,
+    env,
+    noFoundry: true,
+    ledger: null,
+    pkg: null,
+  });
+
+  assert.equal(mdAudit.full.links.checkedCount, 8);
+  assert.equal(mdAudit.full.links.brokenCount, 2, JSON.stringify(mdAudit.full.links.brokenLinks));
+  const brokenAnchors = mdAudit.full.links.brokenLinks.map((b) => `${b.href}:${b.kind}`);
+  assert.deepEqual(brokenAnchors, [
+    './guide.md#ghost-heading:missing-anchor',
+    './spec.html#missing-id:missing-anchor',
+  ]);
+
+  // HTML -> Markdown & HTML -> HTML cross-file anchor references
+  const crossRefHtml = writeFileRel(
+    fixtureDir,
+    'docs/portal.html',
+    `<!doctype html>
+<html><body>
+  <h1>Docs Portal</h1>
+  <a href="./guide.md#custom-setup">Setup</a>
+  <a href="./spec.html#arch-overview">Spec</a>
+  <a href="./guide.md#missing-from-html">Broken</a>
+</body></html>`
+  );
+  const htmlAudit = copySeoLint.auditFile(crossRefHtml, {
+    cwd: fixtureDir,
+    rootDir: fixtureDir,
+    env,
+    noFoundry: true,
+    ledger: null,
+    pkg: null,
+  });
+  assert.equal(htmlAudit.full.links.checkedCount, 3);
+  assert.equal(htmlAudit.full.links.brokenCount, 1);
+  assert.equal(htmlAudit.full.links.brokenLinks[0].kind, 'missing-anchor');
+  assert.equal(htmlAudit.full.links.brokenLinks[0].anchor, 'missing-from-html');
+
+  // 2. claim-parity: shippedEvidence cross-file #anchor and #L1-L4 verification
+  const ledger = {
+    enclave: 'commercial',
+    claimsRegistry: [
+      {
+        id: 'CLM-01',
+        claim: 'Verified local workflow and architecture',
+        shippedEvidence: 'docs/guide.md#local-verification + docs/spec.html#arch-overview + src/auditor.js#L1-L4',
+        verified: true,
+      },
+      {
+        id: 'CLM-02',
+        claim: 'Stale heading anchor reference',
+        shippedEvidence: 'docs/guide.md#nonexistent-heading',
+        verified: true,
+      },
+      {
+        id: 'CLM-03',
+        claim: 'Out-of-bounds line range anchor',
+        shippedEvidence: 'src/auditor.js#L1-L999',
+        verified: true,
+      },
+    ],
+  };
+
+  const parity = claimParity.verifyClaimParity({
+    cwd: fixtureDir,
+    repoRoot: fixtureDir,
+    ledger,
+    content: '# Notes\nRuns 2x faster (CLM-01).\n',
+    filePath: 'README.md',
+  });
+
+  assert.equal(parity.claimsRegistry.liveVerifiedCount, 1);
+  assert.equal(parity.staleEvidence.length, 2, JSON.stringify(parity.staleEvidence));
+  const staleById = new Map(parity.staleEvidence.map((s) => [s.claimId, s.reason]));
+  assert.equal(staleById.get('CLM-02'), 'missing-anchor');
+  assert.equal(staleById.get('CLM-03'), 'invalid-line-anchor');
+  assert.equal(parity.copyAudit.backedCount, 1);
+});
+
+test('Tier 1 edge cases: JSON-LD @graph blocks in copy-seo-lint.js and claim-parity.js', (t) => {
+  const { crewDir, fixtureDir } = makeTempWorkspace(t);
+  const env = makeIsolatedEnv(crewDir);
+
+  // 1. Valid multi-entity @graph with @id cross-references and multi-@type node
+  const validGraphHtml = `<!doctype html>
+<html lang="en">
+<head>
+  <meta property="og:title" content="StoryTeller">
+  <meta property="og:description" content="Proof-backed marketing linter.">
+  <meta property="og:image" content="https://example.org/og.png">
+  <meta property="og:url" content="https://example.org/storyteller">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="StoryTeller">
+  <meta name="twitter:description" content="Proof-backed marketing linter.">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "Organization", "@id": "https://example.org/#org", "name": "Crew", "url": "https://example.org" },
+      { "@type": "WebSite", "@id": "https://example.org/#site", "name": "StoryTeller", "url": "https://example.org/storyteller" },
+      { "@type": "WebPage", "@id": "https://example.org/#page", "name": "Home", "url": "https://example.org/storyteller", "isPartOf": { "@id": "https://example.org/#site" } },
+      { "@type": ["Article", "TechArticle"], "headline": "Deterministic Audits", "author": { "@id": "https://example.org/#org" }, "datePublished": "2026-01-15" }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <h1>StoryTeller Audits</h1>
+  <p>StoryTeller replaces manual SEO checklists with local JSON audits.</p>
+</body>
+</html>`;
+
+  const validGraphAudit = copySeoLint.auditCopyAndSeo({
+    content: validGraphHtml,
+    filePath: 'graph-valid.html',
+    cwd: fixtureDir,
+    env,
+    noFoundry: true,
+    ledger: null,
+    pkg: null,
+  });
+  assert.equal(validGraphAudit.jsonLd.blocksFound, 1);
+  assert.equal(validGraphAudit.jsonLd.validBlocks, 1);
+  assert.equal(validGraphAudit.jsonLd.passed, true, JSON.stringify(validGraphAudit.jsonLd.errors));
+  assert.deepEqual(validGraphAudit.jsonLd.blocks[0].types, [
+    'Organization',
+    'WebSite',
+    'WebPage',
+    'Article',
+    'TechArticle',
+  ]);
+
+  // 2. Hostile @graph edge cases: empty @graph, non-object entry, missing @type, missing required prop, bad node @context
+  const invalidGraphHtml = `<!doctype html>
+<html><head>
+  <script type="application/ld+json">{ "@context": "https://schema.org", "@graph": [] }</script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      null,
+      { "@id": "https://example.org/#untyped" },
+      { "@type": "Article", "headline": "Missing Author and Date" },
+      { "@context": "https://bogus.invalid", "@type": "WebSite", "name": "Site", "url": "https://example.org" }
+    ]
+  }
+  </script>
+</head><body><h1>Broken Graph</h1></body></html>`;
+
+  const invalidGraphAudit = copySeoLint.auditCopyAndSeo({
+    content: invalidGraphHtml,
+    filePath: 'graph-invalid.html',
+    cwd: fixtureDir,
+    env,
+    noFoundry: true,
+    ledger: null,
+    pkg: null,
+  });
+  assert.equal(invalidGraphAudit.jsonLd.blocksFound, 2);
+  assert.equal(invalidGraphAudit.jsonLd.validBlocks, 0);
+  assert.equal(invalidGraphAudit.jsonLd.passed, false);
+  const errKinds = new Set(invalidGraphAudit.jsonLd.errors.map((e) => e.kind));
+  assert.ok(errKinds.has('schema'), 'expected empty/non-object @graph schema errors');
+  assert.ok(errKinds.has('type'), 'expected missing @type error in @graph');
+  assert.ok(errKinds.has('missing-required'), 'expected missing required property error in @graph');
+  assert.ok(errKinds.has('context'), 'expected invalid per-node @context error in @graph');
+
+  // 3. Markdown fenced JSON-LD example is ignored while claim-parity ignores script JSON-LD metadata
+  const fencedMd = [
+    '# Schema Example',
+    '',
+    '```html',
+    '<script type="application/ld+json">{ invalid json in code fence }</script>',
+    '```',
+  ].join('\n');
+  const fencedAudit = copySeoLint.auditCopyAndSeo({
+    content: fencedMd,
+    filePath: 'example.md',
+    cwd: fixtureDir,
+    env,
+    noFoundry: true,
+    ledger: null,
+    pkg: null,
+  });
+  assert.equal(fencedAudit.jsonLd.blocksFound, 0);
+  assert.equal(fencedAudit.jsonLd.passed, true);
+
+  // claim-parity masks <script type="application/ld+json"> @graph blocks so metadata numbers do not false-positive
+  const graphWithClaimHtml = `<!doctype html>
+<html><head>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "SoftwareApplication", "name": "StoryTeller", "description": "10x metadata ignored inside script tag" }
+    ]
+  }
+  </script>
+</head><body>
+  <h1>StoryTeller</h1>
+  <p>Clean prose with zero unbacked claims.</p>
+  <p>Visible unbacked 99.9% uptime claim in body.</p>
+</body></html>`;
+  const parityRes = claimParity.verifyClaimParity({
+    cwd: fixtureDir,
+    repoRoot: fixtureDir,
+    ledger: { enclave: 'commercial', claimsRegistry: [] },
+    content: graphWithClaimHtml,
+    filePath: 'graph-parity.html',
+  });
+  assert.equal(parityRes.copyAudit.totalAssertions, 1);
+  assert.equal(parityRes.unbackedAssertions[0].match, '99.9%');
+});
+
+test('Tier 1 edge cases: mixed Markdown/HTML table rows in copy-seo-lint.js and claim-parity.js', (t) => {
+  const { crewDir, fixtureDir } = makeTempWorkspace(t);
+  const env = makeIsolatedEnv(crewDir);
+
+  writeFileRel(fixtureDir, 'docs/guide.md', '# Guide\n\n## Setup\n\nRun locally.\n');
+  writeFileRel(fixtureDir, 'src/bench.js', 'module.exports = { factor: 2 };\n');
+
+  const mixedTablesMd = [
+    '# Comparison Matrix',
+    '',
+    '| Metric | Legacy Tool | StoryTeller | Evidence |',
+    '| - | - | - | - |',
+    '| Latency | Manual | <b>10x faster</b> | Pending |',
+    '| Throughput | Manual | <span>2x faster</span> | CLM-01 |',
+    '| Guide | Email | <a href="./docs/guide.md#setup">Setup</a> and [Bad](./docs/guide.md#missing-anchor) | Docs |',
+    '',
+    '<table>',
+    '  <thead><tr><th>Dimension</th><th>Assertion</th><th>Proof</th></tr></thead>',
+    '  <tbody>',
+    '    <tr><td width="100%">Uptime</td><td>99.9% guaranteed uptime</td><td>None</td></tr>',
+    '    <tr><td>Determinism</td><td>100% deterministic output</td><td>CLM-01</td></tr>',
+    '    <tr>',
+    '      <td>Multi-line Row</td>',
+    '      <td>Runs 2x faster locally</td>',
+    '      <td>Verified locally</td>',
+    '      <td>CLM-01</td>',
+    '    </tr>',
+    '    <tr><td>Slop Cell</td><td>Provides seamless synergy</td><td>N/A</td></tr>',
+    '  </tbody>',
+    '</table>',
+  ].join('\n');
+
+  // 1. copy-seo-lint handles mixed Markdown + HTML tables cleanly
+  const copyReport = copySeoLint.auditCopyAndSeo({
+    content: mixedTablesMd,
+    filePath: 'matrix.md',
+    cwd: fixtureDir,
+    rootDir: fixtureDir,
+    env,
+    noFoundry: true,
+    ledger: null,
+    pkg: null,
+  });
+  assert.equal(copyReport.links.checkedCount, 2);
+  assert.equal(copyReport.links.brokenCount, 1);
+  assert.equal(copyReport.links.brokenLinks[0].href, './docs/guide.md#missing-anchor');
+  assert.equal(copyReport.links.brokenLinks[0].kind, 'missing-anchor');
+  const slopPhrases = new Set(copyReport.slop.hits.map((h) => h.phrase.toLowerCase()));
+  assert.ok(slopPhrases.has('seamless'));
+  assert.ok(slopPhrases.has('synergy'));
+  assert.ok(copyReport.readability.wordCount > 20);
+
+  // 2. claim-parity isolates Markdown table rows & HTML <tr> rows without cross-row citation bleed,
+  //    supports multi-line <tr> cell citations, and ignores HTML width="100%" attribute
+  const ledger = {
+    enclave: 'commercial',
+    claimsRegistry: [
+      {
+        id: 'CLM-01',
+        claim: 'Runs 2x faster with 100% deterministic local output',
+        shippedEvidence: 'src/bench.js',
+        verified: true,
+      },
+    ],
+  };
+
+  const parityReport = claimParity.verifyClaimParity({
+    cwd: fixtureDir,
+    repoRoot: fixtureDir,
+    ledger,
+    content: mixedTablesMd,
+    filePath: 'matrix.md',
+  });
+
+  // Backed: MD row "2x" (CLM-01), HTML single-line "100%" (CLM-01), HTML multi-line <tr> "2x" (CLM-01)
+  assert.equal(parityReport.copyAudit.backedCount, 3, JSON.stringify(parityReport.copyAudit));
+  // Unbacked: MD row "10x" (MUST NOT borrow CLM-01 from next row!), HTML row "99.9%" & "guaranteed" (MUST NOT borrow CLM-01 from next <tr>!)
+  // Also width="100%" attribute MUST NOT be flagged
+  const unbackedMatches = parityReport.unbackedAssertions.map((a) => a.match.toLowerCase());
+  assert.ok(unbackedMatches.includes('10x'), `Expected unbacked 10x in ${JSON.stringify(unbackedMatches)}`);
+  assert.ok(unbackedMatches.includes('99.9%'), `Expected unbacked 99.9% in ${JSON.stringify(unbackedMatches)}`);
+  assert.ok(unbackedMatches.includes('guaranteed'), `Expected unbacked guaranteed in ${JSON.stringify(unbackedMatches)}`);
+  assert.equal(parityReport.unbackedAssertions.length, 3, JSON.stringify(parityReport.unbackedAssertions));
+});

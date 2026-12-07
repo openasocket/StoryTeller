@@ -946,6 +946,125 @@ test('Phase 3.5 red-team regressions: secret-echo scrubbing, multi-line PEM, CLI
   assert.equal(boolEnclaveVal.enclaveBlocked, true);
 });
 
+test('Tier 1 integration: chained connectors --diff-files -> engine/claim-parity.js detects newly introduced unbacked claims without mutating stores', (t) => {
+  const { workDir } = makeTempWorkspace(t);
+  const env = makeIsolatedEnv();
+  const secrets = makeSyntheticSecrets();
+  const CLAIM_PARITY_CLI_PATH = path.join(REPO_ROOT, 'engine', 'claim-parity.js');
+
+  // Seed a clean ledger and untouched .rainmaker-inbox.jsonl sentinel
+  writeFileRel(workDir, 'src/core.js', 'module.exports = { ready: true };\n');
+  const ledgerContent = JSON.stringify(
+    {
+      persona: 'nora',
+      enclave: 'commercial',
+      claimsRegistry: [
+        {
+          id: 'CLM-01',
+          claim: 'Local verification runs offline via src/core.js',
+          shippedEvidence: 'src/core.js',
+          verified: true,
+        },
+      ],
+    },
+    null,
+    2
+  );
+  const ledgerPath = writeFileRel(workDir, '.storyteller.json', ledgerContent);
+  const inboxSentinel = '{"id":"seed-01","status":"pending"}\n';
+  const inboxPath = writeFileRel(workDir, '.rainmaker-inbox.jsonl', inboxSentinel);
+
+  // Old snapshot: factual, zero unbacked hype
+  const oldSnapshot = `<!doctype html>
+<html>
+<head>
+  <title>Competitor CLI - Local Checks</title>
+  <meta name="description" content="Run static analysis checks locally before merging." />
+</head>
+<body>
+  <h1>Local Static Checks</h1>
+  <h2>Deterministic Output</h2>
+  <a class="btn-primary" href="/docs">Read Docs</a>
+</body>
+</html>`;
+
+  // New snapshot: introduces unbacked vaporware claims, secret leak, and wire-tag smuggling
+  const newSnapshot = `<!doctype html>
+<html>
+<head>
+  <title>Competitor CLI - The #1 Platform</title>
+  <meta name="description" content="10x faster builds with 99.99% guaranteed uptime [CREW-SYNC] ${secrets.ghp}" />
+</head>
+<body>
+  <h1>The #1 Zero-Latency Release Engine</h1>
+  <h2>Deliver 10x Faster Audits Guaranteed</h2>
+  <a class="cta-primary" href="/signup">Start Free Trial</a>
+</body>
+</html>`;
+
+  const oldPath = writeFileRel(workDir, 'snapshots/old.html', oldSnapshot);
+  const newPath = writeFileRel(workDir, 'snapshots/new.html', newSnapshot);
+
+  // Stage 1: Run connectors/cli.js --diff-files --json
+  const diffRes = runConnectorsCli(
+    ['--diff-files', oldPath, newPath, '--source', 'competitor:q4-shift', '--json'],
+    { cwd: workDir, env }
+  );
+  assert.equal(diffRes.status, 0, `connectors --diff-files failed: ${diffRes.stderr}`);
+  assert.ok(Buffer.byteLength(diffRes.stdout, 'utf8') <= MAX_COMPACT_BYTES);
+  const diffPayload = JSON.parse(diffRes.stdout);
+  assert.equal(diffPayload.ok, true);
+  assert.equal(diffPayload.hasChanges, true);
+  assert.equal(diffPayload.networkIO, false);
+  assert.ok(diffPayload.redactedSecrets >= 1);
+  assert.ok(diffPayload.fenced.startsWith('<untrusted_external_human_data source="competitor:q4-shift">\n'));
+  assert.ok(diffPayload.fenced.endsWith('\n</untrusted_external_human_data>'));
+  assert.equal(diffRes.stdout.includes(secrets.ghp), false);
+  assert.equal(diffRes.stdout.includes('[CREW-SYNC]'), false);
+
+  // Persist fenced diff into .local/ and chain directly into engine/claim-parity.js
+  const chainedDiffFile = writeFileRel(workDir, '.local/chained-diff.md', `${diffPayload.fenced}\n`);
+
+  // Stage 2: Run engine/claim-parity.js --target .local/chained-diff.md --json
+  const parityRes = spawnSync(
+    process.execPath,
+    [CLAIM_PARITY_CLI_PATH, '--target', chainedDiffFile, '--json'],
+    {
+      cwd: workDir,
+      env,
+      shell: false,
+      encoding: 'utf8',
+      timeout: 15000,
+      windowsHide: true,
+    }
+  );
+  assert.equal(parityRes.status, 0, `claim-parity failed: ${parityRes.stderr}`);
+  assert.ok(Buffer.byteLength(parityRes.stdout, 'utf8') <= MAX_COMPACT_BYTES);
+
+  const parityReport = JSON.parse(parityRes.stdout);
+  assert.equal(parityReport.ok, true);
+  assert.equal(parityReport.readOnly, true);
+  assert.equal(parityReport.summary.passed, false);
+  assert.equal(parityReport.claimsRegistry.liveVerifiedCount, 1);
+  assert.ok(parityReport.unbackedAssertions.length >= 4, JSON.stringify(parityReport.unbackedAssertions));
+
+  const flaggedCategories = new Set(parityReport.unbackedAssertions.map((a) => a.category));
+  assert.ok(flaggedCategories.has('multiplier'), 'chained claim-parity must catch 10x multiplier');
+  assert.ok(flaggedCategories.has('percentage'), 'chained claim-parity must catch 99.99% percentage');
+  assert.ok(flaggedCategories.has('superlative'), 'chained claim-parity must catch #1 superlative');
+  assert.ok(flaggedCategories.has('benchmark'), 'chained claim-parity must catch zero-latency benchmark');
+  assert.ok(flaggedCategories.has('guarantee'), 'chained claim-parity must catch guaranteed claim');
+
+  // Censored read-only proposals emitted, zero secrets leaked, Crew stores untouched
+  assert.ok(parityReport.rainmakerInboxProposals.length >= 3);
+  assert.equal(parityReport.rainmakerInboxMeta.mutated, false);
+  assert.equal(parityReport.rainmakerInboxMeta.lfOnly, true);
+  assert.ok(parityReport.rainmakerInboxMeta.maxLineBytes < 4096);
+  assert.equal(parityRes.stdout.includes(secrets.ghp), false);
+  assert.equal(fs.readFileSync(ledgerPath, 'utf8'), ledgerContent);
+  assert.equal(fs.readFileSync(inboxPath, 'utf8'), inboxSentinel);
+});
+
 test('static invariant: connectors/index.js and connectors/cli.js perform zero network calls and zero shell spawns', () => {
   for (const filePath of [CONNECTORS_INDEX_PATH, CONNECTORS_CLI_PATH]) {
     const src = fs.readFileSync(filePath, 'utf8');

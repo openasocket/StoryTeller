@@ -69,6 +69,7 @@ const EVENT_HOOK_ATTRS = Object.freeze(['data-event', 'data-ph-capture-attribute
 const CONTROL_CHAR_RE = /[\r\n\0]/;
 const SPECIAL_SCHEME_RE = /^(?:mailto|tel|javascript|data|blob|about|ftp|file|sms|geo):/i;
 const HTTP_SCHEME_RE = /^https?:\/\//i;
+const PROTOCOL_RELATIVE_RE = /^\/\/[^/\s]/;
 const UTM_KEY_LOOSE_RE = /^\s*utm(?:_|\s+[a-z])/i;
 const SENSITIVE_QUERY_KEY_RE =
   /^(?:api[_-]?key|apikey|token|access[_-]?token|auth[_-]?token|id[_-]?token|secret|client[_-]?secret|password|passwd|pwd|private[_-]?key|session[_-]?id|sig|signature)$/i;
@@ -97,7 +98,7 @@ const SECONDARY_CTA_CLASS_RE =
 const PRIMARY_CTA_ID_RE = /(?:^|[-_])(?:primary[-_]?cta|hero[-_]?cta|cta)(?:$|[-_])/i;
 const CTA_TEXT_RE =
   /\b(?:get started|start free|start now|sign up|signup|install|try now|try free|book a? ?demo|request demo|buy now|upgrade|launch|download|subscribe|join|claim|contact sales|view pricing|deploy|register|free trial|open app|run now)\b/i;
-const NON_CTA_BADGE_HOST_RE = /^https?:\/\/(?:img\.shields\.io|badgen\.net|badge\.fury\.io)\//i;
+const NON_CTA_BADGE_HOST_RE = /^(?:https?:)?\/\/(?:img\.shields\.io|badgen\.net|badge\.fury\.io)\//i;
 
 function createLintError(message, exitCode = 2, code = 'ATTRIBUTION_LINT_ERROR') {
   const err = new Error(message);
@@ -133,29 +134,47 @@ function scrubExtraSecrets(raw) {
   };
 }
 
+function scrubRawQuerySensitiveParams(rawQuery) {
+  return String(rawQuery || '')
+    .split('&')
+    .map((part) => {
+      const eqIdx = part.indexOf('=');
+      if (eqIdx === -1) return part;
+      const key = part.slice(0, eqIdx);
+      const val = part.slice(eqIdx + 1);
+      const decodedKey = safeDecodeQueryComponent(key).trim();
+      if (SENSITIVE_QUERY_KEY_RE.test(decodedKey) && val.length > 0) {
+        return `${key}=[REDACTED_SECRET]`;
+      }
+      return part;
+    })
+    .join('&');
+}
+
 function scrubUrlSensitiveParams(rawUrl) {
   const input = String(rawUrl || '');
   const hashIdx = input.indexOf('#');
   const beforeHash = hashIdx === -1 ? input : input.slice(0, hashIdx);
-  const hashPart = hashIdx === -1 ? '' : input.slice(hashIdx);
+  let hashPart = hashIdx === -1 ? '' : input.slice(hashIdx);
+
+  let cleanBefore = beforeHash;
   const qIdx = beforeHash.indexOf('?');
-  if (qIdx === -1) {
-    return scrubExtraSecrets(input).text;
+  if (qIdx !== -1) {
+    const base = beforeHash.slice(0, qIdx);
+    const rawQuery = beforeHash.slice(qIdx + 1);
+    cleanBefore = `${base}?${scrubRawQuerySensitiveParams(rawQuery)}`;
   }
-  const base = beforeHash.slice(0, qIdx);
-  const rawQuery = beforeHash.slice(qIdx + 1);
-  const sanitizedParts = rawQuery.split('&').map((part) => {
-    const eqIdx = part.indexOf('=');
-    if (eqIdx === -1) return part;
-    const key = part.slice(0, eqIdx);
-    const val = part.slice(eqIdx + 1);
-    const decodedKey = safeDecodeQueryComponent(key).trim();
-    if (SENSITIVE_QUERY_KEY_RE.test(decodedKey) && val.length > 0) {
-      return `${key}=[REDACTED_SECRET]`;
+
+  if (hashPart) {
+    const hqIdx = hashPart.indexOf('?');
+    if (hqIdx !== -1) {
+      const hBase = hashPart.slice(0, hqIdx);
+      const hQuery = hashPart.slice(hqIdx + 1);
+      hashPart = `${hBase}?${scrubRawQuerySensitiveParams(hQuery)}`;
     }
-    return part;
-  });
-  return scrubExtraSecrets(`${base}?${sanitizedParts.join('&')}${hashPart}`).text;
+  }
+
+  return scrubExtraSecrets(`${cleanBefore}${hashPart}`).text;
 }
 
 function scrubValueDeep(value) {
@@ -172,17 +191,17 @@ function scrubValueDeep(value) {
     if (node && typeof node === 'object') {
       const out = {};
       for (const [k, v] of Object.entries(node)) {
-        out[k] = walk(v);
+        const keyRes = scrubExtraSecrets(k);
+        total += keyRes.redactedCount;
+        out[keyRes.text] = walk(v);
       }
       return out;
     }
     return node;
   }
-  const firstPass = walk(value);
-  const secondPass = scrubSecretsInValue(firstPass);
   return {
-    value: secondPass.value,
-    redactedCount: total + secondPass.redactedCount,
+    value: walk(value),
+    redactedCount: total,
   };
 }
 
@@ -190,8 +209,27 @@ function byteLengthJson(obj) {
   return Buffer.byteLength(JSON.stringify(obj), 'utf8');
 }
 
-function lineAndColAt(text, index) {
+function createLineIndex(text) {
+  const src = String(text || '');
+  const lineStarts = [0];
+  for (let i = 0; i < src.length; i += 1) {
+    if (src.charCodeAt(i) === 10) lineStarts.push(i + 1);
+  }
+  return lineStarts;
+}
+
+function lineAndColAt(text, index, lineStarts = null) {
   const safeIdx = Math.max(0, Math.min(index, text.length));
+  if (Array.isArray(lineStarts) && lineStarts.length > 0) {
+    let lo = 0;
+    let hi = lineStarts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lineStarts[mid] <= safeIdx) lo = mid;
+      else hi = mid - 1;
+    }
+    return { line: lo + 1, column: safeIdx - lineStarts[lo] + 1 };
+  }
   const prefix = text.slice(0, safeIdx);
   const lastNl = prefix.lastIndexOf('\n');
   let line = 1;
@@ -393,10 +431,16 @@ function safeDecodeQueryComponent(raw) {
  */
 function classifyHref(rawHref) {
   const trimmed = String(rawHref || '').trim();
-  if (!trimmed || trimmed.startsWith('#')) {
+  if (!trimmed) {
     return 'anchor';
   }
-  if (HTTP_SCHEME_RE.test(trimmed) || trimmed.startsWith('//')) {
+  if (trimmed.startsWith('#/') || trimmed.startsWith('#!/')) {
+    return 'internal';
+  }
+  if (trimmed.startsWith('#')) {
+    return 'anchor';
+  }
+  if (HTTP_SCHEME_RE.test(trimmed) || PROTOCOL_RELATIVE_RE.test(trimmed)) {
     return 'external';
   }
   if (SPECIAL_SCHEME_RE.test(trimmed)) {
@@ -409,34 +453,9 @@ function classifyHref(rawHref) {
   return 'internal';
 }
 
-/**
- * Deterministically parse raw query parameters from any relative or absolute href,
- * preserving raw keys/values, casing, whitespace, encoding, and duplicates.
- */
-function parseQueryParams(rawHref) {
-  const href = String(rawHref || '').trim();
-  const hashIdx = href.indexOf('#');
-  const beforeHash = hashIdx === -1 ? href : href.slice(0, hashIdx);
-  const qIdx = beforeHash.indexOf('?');
-  if (qIdx === -1) {
-    return {
-      hasQuery: false,
-      rawQuery: '',
-      params: [],
-      utmParams: [],
-    };
-  }
-  const rawQuery = beforeHash.slice(qIdx + 1);
-  if (!rawQuery) {
-    return {
-      hasQuery: true,
-      rawQuery: '',
-      params: [],
-      utmParams: [],
-    };
-  }
-
+function parseRawQuerySegment(rawQuery, inFragment) {
   const params = [];
+  if (!rawQuery) return params;
   const parts = rawQuery.split('&');
   for (const part of parts) {
     if (!part) continue;
@@ -456,19 +475,131 @@ function parseQueryParams(rawHref) {
       rawValueEncoded,
       hasEquals: eqIdx !== -1,
       isUtm,
+      inFragment,
     });
   }
-
-  return {
-    hasQuery: true,
-    rawQuery,
-    params,
-    utmParams: params.filter((p) => p.isUtm),
-  };
+  return params;
 }
 
 /**
- * Parse HTML tag attributes from the inner attribute string (e.g. `href="..." data-event="foo"`).
+ * Deterministically parse raw query parameters from any relative or absolute href
+ * (including query strings placed after URL `#` fragments), preserving raw keys/values,
+ * casing, whitespace, encoding, and duplicates.
+ */
+function parseQueryParams(rawHref) {
+  const href = String(rawHref || '').trim();
+  const hashIdx = href.indexOf('#');
+  const beforeHash = hashIdx === -1 ? href : href.slice(0, hashIdx);
+  const hashPart = hashIdx === -1 ? '' : href.slice(hashIdx + 1);
+
+  const qIdx = beforeHash.indexOf('?');
+  const hasBeforeQuery = qIdx !== -1;
+  const rawQuery = hasBeforeQuery ? beforeHash.slice(qIdx + 1) : '';
+
+  const fqIdx = hashPart.indexOf('?');
+  const hasFragmentQuery = fqIdx !== -1;
+  const rawFragmentQuery = hasFragmentQuery ? hashPart.slice(fqIdx + 1) : '';
+
+  if (!hasBeforeQuery && !hasFragmentQuery) {
+    return {
+      hasQuery: false,
+      hasFragmentQuery: false,
+      rawQuery: '',
+      rawFragmentQuery: '',
+      params: [],
+      utmParams: [],
+      fragmentUtmParams: [],
+    };
+  }
+
+  const params = [
+    ...parseRawQuerySegment(rawQuery, false),
+    ...parseRawQuerySegment(rawFragmentQuery, true),
+  ];
+
+  const utmParams = params.filter((p) => p.isUtm);
+  const fragmentUtmParams = utmParams.filter((p) => p.inFragment);
+
+  return {
+    hasQuery: true,
+    hasFragmentQuery,
+    rawQuery,
+    rawFragmentQuery,
+    params,
+    utmParams,
+    fragmentUtmParams,
+  };
+}
+
+function unwrapJsxStringLiteral(expr) {
+  const s = String(expr || '').trim();
+  if (s.length < 2) return null;
+  const first = s[0];
+  const last = s[s.length - 1];
+  if ((first === '"' || first === "'" || first === '`') && last === first) {
+    // Verify no unescaped closing quote earlier in the expression (e.g. "a" + "b")
+    for (let k = 1; k < s.length - 1; k += 1) {
+      if (s[k] === '\\') {
+        k += 1;
+        continue;
+      }
+      if (s[k] === first) return null;
+    }
+    return decodeHtmlEntities(s.slice(1, -1));
+  }
+  return null;
+}
+
+function unwrapJsxRouterObject(expr) {
+  const s = String(expr || '').trim();
+  if (!s.startsWith('{') || !s.endsWith('}')) return null;
+  const inner = s.slice(1, -1);
+  const extractField = (fieldName) => {
+    const re = new RegExp(`(?:^|[,{\\s])${fieldName}\\s*:\\s*("([^"\\\\]|\\\\.)*"|'([^'\\\\]|\\\\.)*'|\`([^\`\\\\]|\\\\.)*\`)`);
+    const m = re.exec(inner);
+    return m ? unwrapJsxStringLiteral(m[1]) : null;
+  };
+  const pathname = extractField('pathname');
+  let search = extractField('search');
+  let hash = extractField('hash');
+
+  if (!search) {
+    const qObjMatch = /(?:^|[,\s])query\s*:\s*\{([^}]*)\}/.exec(inner);
+    if (qObjMatch) {
+      const pairs = [];
+      const pairRe = /(["']?[A-Za-z0-9_.-]+["']?)\s*:\s*("([^"\\]|\\.)*"|'([^'\\]|\\.)*'|`([^`\\]|\\.)*`)/g;
+      let pm;
+      while ((pm = pairRe.exec(qObjMatch[1])) !== null) {
+        const k = pm[1].replace(/^["']|["']$/g, '');
+        const v = unwrapJsxStringLiteral(pm[2]);
+        if (k && v !== null) {
+          pairs.push(`${k}=${v}`);
+        }
+      }
+      if (pairs.length > 0) {
+        search = `?${pairs.join('&')}`;
+      }
+    }
+  }
+
+  if (!pathname && !search && !hash) return null;
+  const cleanSearch = search ? (search.startsWith('?') ? search : `?${search}`) : '';
+  const cleanHash = hash ? (hash.startsWith('#') ? hash : `#${hash}`) : '';
+  return `${pathname || ''}${cleanSearch}${cleanHash}`;
+}
+
+function unwrapJsxAttrValue(rawExpr) {
+  const trimmed = String(rawExpr || '').trim();
+  const strVal = unwrapJsxStringLiteral(trimmed);
+  if (strVal !== null) return strVal;
+  const objVal = unwrapJsxRouterObject(trimmed);
+  if (objVal !== null) return objVal;
+  return null;
+}
+
+/**
+ * Parse HTML & JSX tag attributes from the inner attribute string
+ * (e.g. `href="..." data-event="foo"`, `to={"/pricing?utm_source=nav"}`, `className="btn-primary"`).
  */
 function parseHtmlAttributes(attrText) {
   const attrs = Object.create(null);
@@ -480,8 +611,33 @@ function parseHtmlAttributes(attrText) {
     while (i < len && /[\s/]/.test(src[i])) i += 1;
     if (i >= len) break;
 
+    // Skip JSX spread attributes `{...props}`
+    if (src[i] === '{') {
+      let depth = 1;
+      i += 1;
+      let q = null;
+      while (i < len && depth > 0) {
+        const ch = src[i];
+        if (q) {
+          if (ch === '\\') {
+            i += 2;
+            continue;
+          }
+          if (ch === q) q = null;
+        } else if (ch === '"' || ch === "'" || ch === '`') {
+          q = ch;
+        } else if (ch === '{') {
+          depth += 1;
+        } else if (ch === '}') {
+          depth -= 1;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
     const nameStart = i;
-    while (i < len && !/[\s=/>"'`]/.test(src[i])) i += 1;
+    while (i < len && !/[\s=/>"'`{}]/.test(src[i])) i += 1;
     const name = src.slice(nameStart, i).toLowerCase();
     if (!name) {
       i += 1;
@@ -498,14 +654,43 @@ function parseHtmlAttributes(attrText) {
         i += 1;
         const valStart = i;
         while (i < len && src[i] !== quote) i += 1;
-        val = src.slice(valStart, i);
+        val = decodeHtmlEntities(src.slice(valStart, i));
         if (i < len && src[i] === quote) i += 1;
+      } else if (i < len && src[i] === '{') {
+        i += 1;
+        const exprStart = i;
+        let depth = 1;
+        let q = null;
+        while (i < len && depth > 0) {
+          const ch = src[i];
+          if (q) {
+            if (ch === '\\') {
+              i += 2;
+              continue;
+            }
+            if (ch === q) q = null;
+          } else if (ch === '"' || ch === "'" || ch === '`') {
+            q = ch;
+          } else if (ch === '{') {
+            depth += 1;
+          } else if (ch === '}') {
+            depth -= 1;
+            if (depth === 0) break;
+          }
+          i += 1;
+        }
+        const rawExpr = src.slice(exprStart, i);
+        if (i < len && src[i] === '}') i += 1;
+        const unwrapped = unwrapJsxAttrValue(rawExpr);
+        val = unwrapped !== null ? unwrapped : null;
       } else {
         const valStart = i;
         while (i < len && !/[\s>]/.test(src[i])) i += 1;
-        val = src.slice(valStart, i);
+        val = decodeHtmlEntities(src.slice(valStart, i));
       }
-      attrs[name] = decodeHtmlEntities(val);
+      if (val !== null) {
+        attrs[name] = val;
+      }
     } else {
       attrs[name] = '';
     }
@@ -536,10 +721,11 @@ function normalizeMarkdownHref(rawTarget) {
  * Scan balanced Markdown links (`[label](target)` and linked images `[![alt](img)](target)`),
  * skipping standalone images (`![alt](src)`).
  */
-function scanMarkdownInlineLinks(maskedText) {
+function scanMarkdownInlineLinks(maskedText, lineStarts = null) {
   const results = [];
   const src = String(maskedText || '');
   const len = src.length;
+  const linesIdx = lineStarts || createLineIndex(src);
   let i = 0;
 
   while (i < len) {
@@ -621,7 +807,7 @@ function scanMarkdownInlineLinks(maskedText) {
             .replace(/\s+/g, ' ')
             .trim();
           if (href) {
-            const loc = lineAndColAt(src, i);
+            const loc = lineAndColAt(src, i, linesIdx);
             results.push({
               href,
               text: cleanLabel,
@@ -640,15 +826,20 @@ function scanMarkdownInlineLinks(maskedText) {
   return results;
 }
 
+const HTML_ELEMENT_TAGS = new Set(['a', 'button', 'input', 'form', 'area', 'router-link', 'nuxt-link']);
+const JSX_COMPONENT_TAGS = new Set(['Link', 'NavLink', 'RouterLink', 'NuxtLink', 'Button']);
+const INNER_TEXT_TAGS = new Set(['a', 'button', 'link', 'navlink', 'routerlink', 'nuxtlink', 'router-link', 'nuxt-link']);
+
 /**
- * Scan HTML opening tags (`a`, `button`, `input`, `form`, `area`) accurately across
- * multiple lines and quoted attributes containing `>`.
+ * Scan HTML and JSX/SPA opening tags (`a`, `button`, `input`, `form`, `area`, `router-link`,
+ * `nuxt-link`, `<Link>`, `<NavLink>`, `<RouterLink>`, `<NuxtLink>`, `<Button>`) accurately across
+ * multiple lines, quoted attributes, and JSX `{...}` expressions containing `>`.
  */
-function scanHtmlElements(maskedText) {
+function scanHtmlElements(maskedText, lineStarts = null) {
   const elements = [];
   const src = String(maskedText || '');
   const len = src.length;
-  const tagNameSet = new Set(['a', 'button', 'input', 'form', 'area']);
+  const linesIdx = lineStarts || createLineIndex(src);
   let i = 0;
 
   while (i < len) {
@@ -663,22 +854,34 @@ function scanHtmlElements(maskedText) {
     }
     const nameStart = pos;
     while (pos < len && /[a-zA-Z0-9-]/.test(src[pos])) pos += 1;
-    const tag = src.slice(nameStart, pos).toLowerCase();
-    if (!tagNameSet.has(tag) || (pos < len && !/[\s/>]/.test(src[pos]))) {
+    const rawTag = src.slice(nameStart, pos);
+    const tag = rawTag.toLowerCase();
+    const isJsxComponent = JSX_COMPONENT_TAGS.has(rawTag);
+    const isSupportedTag = isJsxComponent || HTML_ELEMENT_TAGS.has(tag);
+    if (!isSupportedTag || (pos < len && !/[\s/>]/.test(src[pos]))) {
       i = lt + 1;
       continue;
     }
 
-    // Scan to closing `>` respecting single/double quotes
+    // Scan to closing `>` respecting quotes and balanced JSX `{...}` expressions
     const attrStart = pos;
     let quote = null;
+    let braceDepth = 0;
     while (pos < len) {
       const ch = src[pos];
       if (quote) {
+        if (ch === '\\' && braceDepth > 0 && pos + 1 < len) {
+          pos += 2;
+          continue;
+        }
         if (ch === quote) quote = null;
-      } else if (ch === '"' || ch === "'") {
+      } else if (ch === '"' || ch === "'" || (braceDepth > 0 && ch === '`')) {
         quote = ch;
-      } else if (ch === '>') {
+      } else if (ch === '{') {
+        braceDepth += 1;
+      } else if (ch === '}' && braceDepth > 0) {
+        braceDepth -= 1;
+      } else if (ch === '>' && braceDepth === 0) {
         break;
       }
       pos += 1;
@@ -691,11 +894,11 @@ function scanHtmlElements(maskedText) {
     const selfClosing = src[pos - 1] === '/' || tag === 'input' || tag === 'area';
     const attrText = src.slice(attrStart, selfClosing && src[pos - 1] === '/' ? pos - 1 : pos);
     const attrs = parseHtmlAttributes(attrText);
-    const loc = lineAndColAt(src, lt);
+    const loc = lineAndColAt(src, lt, linesIdx);
 
     let innerText = '';
-    if (!selfClosing && (tag === 'a' || tag === 'button')) {
-      const closeRe = new RegExp(`</${tag}\\s*>`, 'i');
+    if (!selfClosing && INNER_TEXT_TAGS.has(tag)) {
+      const closeRe = new RegExp(`</${rawTag}\\s*>`, 'i');
       const rest = src.slice(pos + 1, Math.min(len, pos + 1 + 4096));
       const cm = closeRe.exec(rest);
       if (cm) {
@@ -709,6 +912,8 @@ function scanHtmlElements(maskedText) {
 
     elements.push({
       tag,
+      rawTag,
+      isJsxComponent,
       attrs,
       text: innerText || String(attrs['aria-label'] || attrs.title || '').trim(),
       line: loc.line,
@@ -769,7 +974,7 @@ function classifyHtmlElementCtaTier(el) {
     return { tier: 'secondary', isPrimaryCta: false, isCtaLink: true };
   }
 
-  const classAttr = String(attrs.class || '');
+  const classAttr = String(attrs.class || attrs.classname || '');
   const idAttr = String(attrs.id || '');
   const roleAttr = String(attrs.role || '').trim().toLowerCase();
   const typeAttr = String(attrs.type || '').trim().toLowerCase();
@@ -825,17 +1030,44 @@ function classifyHtmlElementCtaTier(el) {
   return { tier: 'none', isPrimaryCta: false, isCtaLink: false };
 }
 
-/**
- * Extract all clickable links from Markdown or HTML surfaces with zero network I/O.
- */
-function extractLinks(rawText, format = 'markdown') {
+function detectAttributionFormat(filePath, rawContent = '') {
+  const ext = path.extname(String(filePath || '')).toLowerCase();
+  if (ext === '.jsx' || ext === '.tsx') return 'jsx';
+  return detectFormat(filePath, rawContent);
+}
+
+function prepareAttributionScanText(rawText, format = 'markdown') {
+  if (format === 'jsx') {
+    return String(rawText || '')
+      .replace(/\{\/\*[\s\S]*?\*\/\}/g, (seg) => seg.replace(/[^\n]/g, ' '))
+      .replace(/\/\*[\s\S]*?\*\//g, (seg) => seg.replace(/[^\n]/g, ' '));
+  }
   const baseMasked = maskNonProseBlocks(rawText, format);
-  const scanText = format === 'markdown' ? maskMarkdownInlineCode(baseMasked) : baseMasked;
+  return format === 'markdown' ? maskMarkdownInlineCode(baseMasked) : baseMasked;
+}
+
+function extractElementHref(el) {
+  if (!el || !el.attrs) return null;
+  if (el.tag === 'form') {
+    return typeof el.attrs.action === 'string' && el.attrs.action.trim() ? el.attrs.action.trim() : null;
+  }
+  if (typeof el.attrs.href === 'string' && el.attrs.href.trim()) {
+    return el.attrs.href.trim();
+  }
+  if (typeof el.attrs.to === 'string' && el.attrs.to.trim()) {
+    return el.attrs.to.trim();
+  }
+  return null;
+}
+
+function buildLinksAndHtmlElements(rawText, format = 'markdown') {
+  const scanText = prepareAttributionScanText(rawText, format);
+  const lineStarts = createLineIndex(scanText);
   const links = [];
 
   if (format === 'markdown') {
     // 1. Inline Markdown links `[text](href)` and linked badges `[![alt](img)](href)`
-    for (const item of scanMarkdownInlineLinks(scanText)) {
+    for (const item of scanMarkdownInlineLinks(scanText, lineStarts)) {
       const kind = classifyHref(item.href);
       const parsed = parseQueryParams(item.href);
       const isBadgeOnly = NON_CTA_BADGE_HOST_RE.test(item.href);
@@ -871,7 +1103,7 @@ function extractLinks(rawText, format = 'markdown') {
       const refId = rm[1].trim().toLowerCase();
       const href = normalizeMarkdownHref(rm[2]);
       if (!href) continue;
-      const loc = lineAndColAt(scanText, rm.index);
+      const loc = lineAndColAt(scanText, rm.index, lineStarts);
       const text = refUsageText.get(refId) || rm[1].trim();
       const kind = classifyHref(href);
       const parsed = parseQueryParams(href);
@@ -896,7 +1128,7 @@ function extractLinks(rawText, format = 'markdown') {
     let am;
     while ((am = autoRe.exec(scanText)) !== null) {
       const href = am[1].trim();
-      const loc = lineAndColAt(scanText, am.index);
+      const loc = lineAndColAt(scanText, am.index, lineStarts);
       const parsed = parseQueryParams(href);
       links.push({
         href,
@@ -911,12 +1143,11 @@ function extractLinks(rawText, format = 'markdown') {
     }
   }
 
-  // 4. HTML `<a href="...">`, `<area href="...">`, `<form action="...">`
-  const htmlElements = scanHtmlElements(scanText);
+  // 4. HTML & JSX/SPA elements (`<a>`, `<area>`, `<form>`, `<Link>`, `<NavLink>`, `<router-link>`, `<NuxtLink>`)
+  const htmlElements = scanHtmlElements(scanText, lineStarts);
   for (const el of htmlElements) {
-    const hrefAttr = el.tag === 'form' ? el.attrs.action : el.attrs.href;
-    if (typeof hrefAttr !== 'string' || !hrefAttr.trim()) continue;
-    const href = hrefAttr.trim();
+    const href = extractElementHref(el);
+    if (!href) continue;
     const kind = classifyHref(href);
     const parsed = parseQueryParams(href);
     const ctaTier = classifyHtmlElementCtaTier(el);
@@ -926,11 +1157,12 @@ function extractLinks(rawText, format = 'markdown') {
       !ignoreUtm &&
       !NON_CTA_BADGE_HOST_RE.test(href) &&
       (ctaTier.isCtaLink || parsed.utmParams.length > 0);
+    const sourcePrefix = el.isJsxComponent ? 'jsx' : 'html';
     links.push({
       href,
       text: el.text,
       line: el.line,
-      source: `html-${el.tag}`,
+      source: `${sourcePrefix}-${el.tag}`,
       kind,
       isCta,
       ignoreUtm,
@@ -939,26 +1171,21 @@ function extractLinks(rawText, format = 'markdown') {
   }
 
   links.sort((a, b) => a.line - b.line);
-  return links;
+  return { links, htmlElements };
 }
 
 /**
- * Extract HTML CTA elements and resolve which elements constitute primary CTAs
- * for `--check-events` validation.
+ * Extract all clickable links from Markdown, HTML, or JSX/SPA surfaces with zero network I/O.
  */
-function extractHtmlCtaElements(rawText, format = 'html') {
-  const baseMasked = maskNonProseBlocks(rawText, format);
-  const scanText = format === 'markdown' ? maskMarkdownInlineCode(baseMasked) : baseMasked;
-  const htmlElements = scanHtmlElements(scanText);
+function extractLinks(rawText, format = 'markdown') {
+  return buildLinksAndHtmlElements(rawText, format).links;
+}
 
+function analyzeHtmlCtaElements(htmlElements) {
   const analyzed = htmlElements.map((el) => {
     const ctaTier = classifyHtmlElementCtaTier(el);
     const hooks = extractEventHooksFromAttrs(el.attrs);
-    const href = typeof el.attrs.href === 'string'
-      ? el.attrs.href.trim()
-      : typeof el.attrs.action === 'string'
-        ? el.attrs.action.trim()
-        : null;
+    const href = extractElementHref(el);
     const hasUtm = href ? parseQueryParams(href).utmParams.length > 0 : false;
     return {
       tag: el.tag,
@@ -990,6 +1217,16 @@ function extractHtmlCtaElements(rawText, format = 'html') {
     allHtmlElementsCount: analyzed.length,
     primaryCtas,
   };
+}
+
+/**
+ * Extract HTML/JSX CTA elements and resolve which elements constitute primary CTAs
+ * for `--check-events` validation.
+ */
+function extractHtmlCtaElements(rawText, format = 'html') {
+  const scanText = prepareAttributionScanText(rawText, format);
+  const htmlElements = scanHtmlElements(scanText);
+  return analyzeHtmlCtaElements(htmlElements);
 }
 
 /**
@@ -1077,7 +1314,7 @@ function auditAttribution(input = {}) {
   const rawContent = String(input.content || '');
   const cwd = path.resolve(input.cwd || process.cwd());
   const filePath = input.filePath || input.target || 'inline.md';
-  const format = input.format || detectFormat(filePath, rawContent);
+  const format = input.format || detectAttributionFormat(filePath, rawContent);
   const requireUtm = Boolean(input.requireUtm);
   const checkEvents = Boolean(input.checkEvents);
   const campaignId =
@@ -1105,13 +1342,14 @@ function auditAttribution(input = {}) {
     expectedPrimaryEvent: input.expectedPrimaryEvent,
   });
 
-  const links = extractLinks(rawContent, format);
+  const { links, htmlElements } = buildLinksAndHtmlElements(rawContent, format);
   const internalLinks = links.filter((l) => l.kind === 'internal');
   const externalLinks = links.filter((l) => l.kind === 'external');
 
-  // 1. Flag internal relative links polluted with utm_* parameters
+  // 1. Flag internal relative links, SPA hash routes, and same-page anchors polluted with utm_* parameters
   const internalUtmFindings = [];
-  for (const link of internalLinks) {
+  for (const link of links) {
+    if (link.kind !== 'internal' && link.kind !== 'anchor') continue;
     if (link.query.utmParams.length > 0) {
       const utmKeys = link.query.utmParams.map((p) => p.rawKey);
       internalUtmFindings.push({
@@ -1191,6 +1429,19 @@ function auditAttribution(input = {}) {
     const duplicateKeys = [...keyCounts.entries()]
       .filter(([, count]) => count > 1)
       .map(([k]) => k);
+
+    if (link.query.fragmentUtmParams && link.query.fragmentUtmParams.length > 0) {
+      const fragKeys = link.query.fragmentUtmParams.map((p) => p.rawKey);
+      utmFindings.push({
+        kind: 'utm-after-fragment',
+        severity: 'error',
+        line: link.line,
+        source: link.source,
+        href: safeHref,
+        keys: fragKeys,
+        message: `UTM parameter(s) (${fragKeys.join(', ')}) appear after URL fragment "#"; move "?utm_*" before "#" so browsers and analytics capture attribution`,
+      });
+    }
 
     if (mixedCaseKeys.length > 0) {
       utmFindings.push({
@@ -1307,11 +1558,11 @@ function auditAttribution(input = {}) {
     }
   }
 
-  // 3. HTML primary CTA analytics event hook verification (`--check-events`)
-  const htmlCtaAnalysis = extractHtmlCtaElements(rawContent, format);
+  // 3. HTML/JSX primary CTA analytics event hook verification (`--check-events`)
+  const htmlCtaAnalysis = analyzeHtmlCtaElements(htmlElements);
   const ctaEventFindings = [];
   const eventsApplicable =
-    checkEvents && (format === 'html' || htmlCtaAnalysis.primaryCtas.length > 0);
+    checkEvents && (format === 'html' || format === 'jsx' || htmlCtaAnalysis.primaryCtas.length > 0);
   let instrumentedCount = 0;
   let matchedEventCount = 0;
 
