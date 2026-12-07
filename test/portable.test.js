@@ -124,10 +124,13 @@ test('vendored Dual Adaptive visual assets exist with valid SVG, PNG, and ICO he
     'assets/badge-nora.svg',
     'assets/badge-nora-dark.svg',
     'assets/seal.svg',
+    'assets/seal-light.svg',
     'assets/seal-dark.svg',
     'assets/seal-nate.svg',
+    'assets/seal-nate-light.svg',
     'assets/seal-nate-dark.svg',
     'assets/seal-nora.svg',
+    'assets/seal-nora-light.svg',
     'assets/seal-nora-dark.svg',
   ];
 
@@ -140,6 +143,15 @@ test('vendored Dual Adaptive visual assets exist with valid SVG, PNG, and ICO he
   }
 
   const pngAssets = [
+    'assets/seal.png',
+    'assets/seal-light.png',
+    'assets/seal-dark.png',
+    'assets/seal-nate.png',
+    'assets/seal-nate-light.png',
+    'assets/seal-nate-dark.png',
+    'assets/seal-nora.png',
+    'assets/seal-nora-light.png',
+    'assets/seal-nora-dark.png',
     'assets/icons/favicon-16x16.png',
     'assets/icons/favicon-32x32.png',
     'assets/icons/favicon-48x48.png',

@@ -43,7 +43,8 @@
     "scripts/cursor-sync.js",
     "scripts/antigravity-mode.js",
     "scripts/codex-config.js",
-    "assets/*.svg"
+    "assets/*.svg",
+    "assets/seal*.png"
   ],
   "scripts": {
     "test": "node --test test/*.test.js",

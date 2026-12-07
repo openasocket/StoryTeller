@@ -60,6 +60,8 @@ test('importing scripts/build-assets.mjs exports builders/validators without aut
   assert.equal(typeof mod.buildLogoSvg, 'function');
   assert.equal(typeof mod.buildBadgeSvg, 'function');
   assert.equal(typeof mod.buildSealSvg, 'function');
+  assert.equal(typeof mod.renderSealPng, 'function');
+  assert.equal(typeof mod.decodePng, 'function');
   assert.equal(typeof mod.assertSafeTarget, 'function');
   assert.equal(typeof mod.buildAllAssets, 'function');
   assert.ok(mod.PALETTES && typeof mod.PALETTES === 'object');
@@ -68,12 +70,12 @@ test('importing scripts/build-assets.mjs exports builders/validators without aut
   assert.equal(afterStat.mtimeMs, beforeStat.mtimeMs, 'Importing build-assets.mjs must not rewrite assets on disk');
 });
 
-test('every assets/*.svg on disk is strictly well-formed XML with aligned font stacks', async () => {
+test('every assets/*.svg on disk is strictly well-formed XML with canonical seal 512x512 parity', async () => {
   const { assertValidSvgXml } = await loadBuildAssets();
   const assetsDir = path.join(ROOT, 'assets');
   const svgFiles = collectSvgFiles(assetsDir);
 
-  assert.ok(svgFiles.length >= 18, `Expected at least 18 SVG assets, found ${svgFiles.length}`);
+  assert.ok(svgFiles.length >= 21, `Expected at least 21 SVG assets, found ${svgFiles.length}`);
 
   for (const absPath of svgFiles) {
     const rel = path.relative(ROOT, absPath);
@@ -84,13 +86,13 @@ test('every assets/*.svg on disk is strictly well-formed XML with aligned font s
 
     if (path.basename(absPath).startsWith('seal')) {
       assert.ok(
-        content.includes(`font-family="${EXPECTED_SANS_STACK}"`),
-        `${rel} must use aligned sans-serif font stack`
+        content.includes('viewBox="0 0 512 512" width="512" height="512"'),
+        `${rel} must declare canonical 512x512 viewBox and dimensions`
       );
-      assert.ok(
-        !content.includes("font-family=\"Inter, 'SF Pro Text', -apple-system, sans-serif\""),
-        `${rel} must not use legacy truncated sans-serif font stack`
-      );
+      const pairedPng = absPath.replace(/\.svg$/i, '.png');
+      assert.ok(fs.existsSync(pairedPng), `${rel} must have paired PNG ${path.relative(ROOT, pairedPng)}`);
+      const expectedHref = `href="data:image/png;base64,${fs.readFileSync(pairedPng).toString('base64')}"`;
+      assert.ok(content.includes(expectedHref), `${rel} must embed exact lossless paired PNG for 1:1 parity`);
     }
   }
 
@@ -220,7 +222,7 @@ test('buildLogoSvg, buildBadgeSvg, and buildSealSvg escape hostile inputs and pr
 
   const logo = buildLogoSvg(hostilePalette, samplePath, samplePath, samplePath, hostileLabel);
   const badge = buildBadgeSvg(hostilePalette, hostileLabel);
-  const seal = buildSealSvg(hostilePalette, samplePath, samplePath, samplePath, hostileLabel);
+  const seal = buildSealSvg(hostilePalette, Buffer.from('PNG-FIXTURE'), hostileLabel);
 
   for (const [name, svg] of [
     ['logo', logo],
@@ -232,7 +234,9 @@ test('buildLogoSvg, buildBadgeSvg, and buildSealSvg escape hostile inputs and pr
     assert.ok(!svg.includes('<AEO>'), `${name} must not contain raw <AEO> tag`);
   }
 
-  assert.ok(seal.includes(`font-family="${EXPECTED_SANS_STACK}"`), 'buildSealSvg must use aligned sans-serif stack');
+  assert.ok(logo.includes(`font-family="${EXPECTED_SANS_STACK}"`), 'buildLogoSvg must use aligned sans-serif stack');
+  assert.ok(badge.includes(`font-family="${EXPECTED_SANS_STACK}"`), 'buildBadgeSvg must use aligned sans-serif stack');
+  assert.ok(seal.includes('viewBox="0 0 512 512" width="512" height="512"'), 'buildSealSvg must use 512x512 viewBox');
 });
 
 test('assertSafeTarget blocks protected paths, dangling symlinks, and symlinked parent directories', async (t) => {
@@ -295,12 +299,12 @@ test('assertSafeTarget blocks protected paths, dangling symlinks, and symlinked 
   }
 });
 
-test('buildAllAssets({ svgOnly: true }) writes 18 strictly valid SVGs in an isolated temp directory', async () => {
+test('buildAllAssets({ svgOnly: true }) writes 21 strictly valid SVGs in an isolated temp directory', async () => {
   const { buildAllAssets, assertValidSvgXml } = await loadBuildAssets();
   const tmp = makeTempDir('storyteller-svg-build-');
   try {
     const written = buildAllAssets(tmp, { svgOnly: true });
-    assert.equal(written.length, 18, 'svgOnly build must generate all 18 SVG assets');
+    assert.equal(written.length, 21, 'svgOnly build must generate all 21 SVG assets');
     for (const item of written) {
       assert.ok(item.path.endsWith('.svg'));
       const content = fs.readFileSync(path.join(tmp, item.path), 'utf8');
@@ -311,13 +315,55 @@ test('buildAllAssets({ svgOnly: true }) writes 18 strictly valid SVGs in an isol
   }
 });
 
+test('all 9 verification seal PNGs are 512x512 RGBA with transparent outer canvas and light-identity polarity', async () => {
+  const { decodePng } = await loadBuildAssets();
+  const sealPngs = [
+    'assets/seal.png',
+    'assets/seal-light.png',
+    'assets/seal-dark.png',
+    'assets/seal-nate.png',
+    'assets/seal-nate-light.png',
+    'assets/seal-nate-dark.png',
+    'assets/seal-nora.png',
+    'assets/seal-nora-light.png',
+    'assets/seal-nora-dark.png',
+  ];
+
+  for (const rel of sealPngs) {
+    const buf = fs.readFileSync(path.join(ROOT, rel));
+    const decoded = decodePng(buf);
+    assert.equal(decoded.width, 512, `${rel} must be 512px wide`);
+    assert.equal(decoded.height, 512, `${rel} must be 512px tall`);
+    // All 4 outer corners must be fully transparent (rgba 0,0,0,0) outside the serrated teeth
+    for (const [x, y] of [[0, 0], [511, 0], [0, 511], [511, 511]]) {
+      const a = decoded.data[(y * 512 + x) * 4 + 3];
+      assert.equal(a, 0, `${rel} corner (${x},${y}) must be transparent`);
+    }
+    // Center medallion pixel must be opaque
+    const centerA = decoded.data[(256 * 512 + 256) * 4 + 3];
+    assert.equal(centerA, 255, `${rel} center pixel must be opaque`);
+  }
+
+  // Light-identity polarity contract: default = light = nate = nate-light; dark = nate-dark; nora = nora-light
+  const readBin = (rel) => fs.readFileSync(path.join(ROOT, rel));
+  assert.deepEqual(readBin('assets/seal.png'), readBin('assets/seal-light.png'));
+  assert.deepEqual(readBin('assets/seal.png'), readBin('assets/seal-nate.png'));
+  assert.deepEqual(readBin('assets/seal.png'), readBin('assets/seal-nate-light.png'));
+  assert.deepEqual(readBin('assets/seal-dark.png'), readBin('assets/seal-nate-dark.png'));
+  assert.deepEqual(readBin('assets/seal-nora.png'), readBin('assets/seal-nora-light.png'));
+  assert.notDeepEqual(readBin('assets/seal-light.png'), readBin('assets/seal-dark.png'));
+  assert.notDeepEqual(readBin('assets/seal-nate.png'), readBin('assets/seal-nora.png'));
+});
+
 test('default SVG logo, badge, and seal assets default to Narrative Nate while preserving Narrative Nora alter-ego variants', () => {
   const pairedDefaults = [
     ['assets/logo.svg', 'assets/logo-nate.svg', 'NARRATIVE NATE · GROWTH SQUAD'],
     ['assets/logo-dark.svg', 'assets/logo-nate-dark.svg', 'NARRATIVE NATE · LAUNCH NIGHT'],
     ['assets/badge.svg', 'assets/badge-nate.svg', 'STORYTELLER · NATE'],
     ['assets/badge-dark.svg', 'assets/badge-nate-dark.svg', 'STORYTELLER · NATE'],
+    ['assets/seal.svg', 'assets/seal-light.svg', 'NARRATIVE NATE'],
     ['assets/seal.svg', 'assets/seal-nate.svg', 'NARRATIVE NATE'],
+    ['assets/seal.svg', 'assets/seal-nate-light.svg', 'NARRATIVE NATE'],
     ['assets/seal-dark.svg', 'assets/seal-nate-dark.svg', 'NARRATIVE NATE'],
   ];
 
@@ -335,10 +381,16 @@ test('default SVG logo, badge, and seal assets default to Narrative Nate while p
     ['assets/badge-nora.svg', 'STORYTELLER · NORA'],
     ['assets/badge-nora-dark.svg', 'STORYTELLER · NORA'],
     ['assets/seal-nora.svg', 'NARRATIVE NORA'],
+    ['assets/seal-nora-light.svg', 'NARRATIVE NORA'],
     ['assets/seal-nora-dark.svg', 'NARRATIVE NORA'],
   ];
   for (const [noraRel, expectedLabel] of noraVariants) {
     const noraSvg = fs.readFileSync(path.join(ROOT, noraRel), 'utf8');
     assert.ok(noraSvg.includes(expectedLabel), `${noraRel} must preserve Narrative Nora alter-ego label`);
   }
+  assert.equal(
+    fs.readFileSync(path.join(ROOT, 'assets/seal-nora.svg'), 'utf8'),
+    fs.readFileSync(path.join(ROOT, 'assets/seal-nora-light.svg'), 'utf8'),
+    'assets/seal-nora.svg must match assets/seal-nora-light.svg as light-identity default'
+  );
 });

@@ -42,6 +42,12 @@ export const PALETTES = {
     star: '#C2410C',
     capBg: '#181512',
     capFg: '#FAF7F2',
+    sealGround: '#FAF7F2',
+    sealSurface: '#EFE8DC',
+    sealPrimary: '#B45309',
+    sealSecondary: '#0F766E',
+    sealRibbon: '#9A3412', // WCAG AAA 7.31:1 with #FFFFFF
+    sealRimOutline: [24, 21, 18, 64],
     iconBg0: [250, 247, 242],
     iconBg1: [236, 227, 212],
     iconRim: [24, 21, 18],
@@ -68,6 +74,12 @@ export const PALETTES = {
     star: '#EF4444',
     capBg: '#F59E0B',
     capFg: '#14110F',
+    sealGround: '#14110F',
+    sealSurface: '#211B17',
+    sealPrimary: '#F59E0B',
+    sealSecondary: '#14B8A6',
+    sealRibbon: '#B45309', // WCAG AA 5.02:1 with #FFFFFF
+    sealRimOutline: [250, 247, 242, 56],
     iconBg0: [26, 22, 19],
     iconBg1: [9, 8, 7],
     iconRim: [250, 247, 242],
@@ -94,6 +106,12 @@ export const PALETTES = {
     star: '#B91C1C',
     capBg: '#151822',
     capFg: '#FAF8F5',
+    sealGround: '#FAF8F5',
+    sealSurface: '#E9EEF6',
+    sealPrimary: '#1D4ED8',
+    sealSecondary: '#B91C1C',
+    sealRibbon: '#B91C1C', // WCAG AA 6.47:1 with #FFFFFF
+    sealRimOutline: [21, 24, 34, 64],
     iconBg0: [250, 248, 245],
     iconBg1: [228, 236, 248],
     iconRim: [21, 24, 34],
@@ -120,6 +138,12 @@ export const PALETTES = {
     star: '#F43F5E',
     capBg: '#60A5FA',
     capFg: '#0B1020',
+    sealGround: '#11141E',
+    sealSurface: '#1B2133',
+    sealPrimary: '#60A5FA',
+    sealSecondary: '#F43F5E',
+    sealRibbon: '#BE123C', // WCAG AA 6.29:1 with #FFFFFF
+    sealRimOutline: [248, 250, 252, 56],
     iconBg0: [20, 24, 38],
     iconBg1: [8, 10, 16],
     iconRim: [248, 250, 252],
@@ -631,6 +655,780 @@ function encodeIco(frames) {
 }
 
 // ---------------------------------------------------------------------------
+// 4B. Pure-Node PNG Decoder & 512x512 Serrated Tax-Stamp Seal Renderer
+// ---------------------------------------------------------------------------
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function hexToRgba(color, alphaOverride = null) {
+  if (Array.isArray(color)) {
+    const a = alphaOverride !== null ? clampByte(alphaOverride * 255) : (color[3] ?? 255);
+    return [color[0], color[1], color[2], a];
+  }
+  const clean = String(color).replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const a = alphaOverride !== null ? clampByte(alphaOverride * 255) : 255;
+  return [r, g, b, a];
+}
+
+export function decodePng(buf) {
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  for (let i = 0; i < 8; i++) {
+    if (buf[i] !== sig[i]) throw new Error('Invalid PNG signature');
+  }
+  let pos = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  const idats = [];
+
+  while (pos + 8 <= buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString('ascii', pos + 4, pos + 8);
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+    } else if (type === 'IDAT') {
+      idats.push(data);
+    } else if (type === 'IEND') {
+      break;
+    }
+    pos += 12 + len;
+  }
+
+  if (bitDepth !== 8) {
+    throw new Error(`Unsupported PNG bit depth: ${bitDepth}`);
+  }
+  const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : colorType === 0 ? 1 : 0;
+  if (!channels) {
+    throw new Error(`Unsupported PNG color type: ${colorType}`);
+  }
+
+  const raw = zlib.inflateSync(Buffer.concat(idats));
+  const stride = width * channels;
+  const unpacked = new Uint8Array(width * height * channels);
+
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const rowIn = y * (stride + 1) + 1;
+    const rowOut = y * stride;
+    for (let i = 0; i < stride; i++) {
+      const x = raw[rowIn + i];
+      const a = i >= channels ? unpacked[rowOut + i - channels] : 0;
+      const b = y > 0 ? unpacked[rowOut - stride + i] : 0;
+      const c = y > 0 && i >= channels ? unpacked[rowOut - stride + i - channels] : 0;
+      let val = x;
+      if (filter === 1) val = (x + a) & 0xff;
+      else if (filter === 2) val = (x + b) & 0xff;
+      else if (filter === 3) val = (x + ((a + b) >> 1)) & 0xff;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        const pr = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+        val = (x + pr) & 0xff;
+      }
+      unpacked[rowOut + i] = val;
+    }
+  }
+
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0, j = 0; i < width * height; i++) {
+    const o = i * 4;
+    if (channels === 4) {
+      rgba[o] = unpacked[j++];
+      rgba[o + 1] = unpacked[j++];
+      rgba[o + 2] = unpacked[j++];
+      rgba[o + 3] = unpacked[j++];
+    } else if (channels === 3) {
+      rgba[o] = unpacked[j++];
+      rgba[o + 1] = unpacked[j++];
+      rgba[o + 2] = unpacked[j++];
+      rgba[o + 3] = 255;
+    } else if (channels === 2) {
+      const v = unpacked[j++];
+      rgba[o] = v;
+      rgba[o + 1] = v;
+      rgba[o + 2] = v;
+      rgba[o + 3] = unpacked[j++];
+    } else {
+      const v = unpacked[j++];
+      rgba[o] = v;
+      rgba[o + 1] = v;
+      rgba[o + 2] = v;
+      rgba[o + 3] = 255;
+    }
+  }
+  return { width, height, data: rgba };
+}
+
+function lanczos3(x) {
+  if (x === 0) return 1;
+  const ax = Math.abs(x);
+  if (ax >= 3) return 0;
+  const px = Math.PI * ax;
+  return (Math.sin(px) / px) * (Math.sin(px / 3) / (px / 3));
+}
+
+function lanczosDownsampleRgba(src, srcW, srcH, dstW, dstH) {
+  const tmp = new Float32Array(dstW * srcH * 4);
+  const scaleX = srcW / dstW;
+  const supportX = 3 * Math.max(1, scaleX);
+
+  // Horizontal pass (premultiplied alpha)
+  const hWeights = new Array(dstW);
+  for (let dx = 0; dx < dstW; dx++) {
+    const center = (dx + 0.5) * scaleX - 0.5;
+    const x0 = Math.max(0, Math.floor(center - supportX));
+    const x1 = Math.min(srcW - 1, Math.ceil(center + supportX));
+    const ws = [];
+    let sum = 0;
+    for (let sx = x0; sx <= x1; sx++) {
+      const w = lanczos3((sx - center) / Math.max(1, scaleX));
+      ws.push(w);
+      sum += w;
+    }
+    const inv = sum !== 0 ? 1 / sum : 1;
+    for (let k = 0; k < ws.length; k++) ws[k] *= inv;
+    hWeights[dx] = { x0, x1, ws };
+  }
+
+  for (let y = 0; y < srcH; y++) {
+    const srcRow = y * srcW * 4;
+    const tmpRow = y * dstW * 4;
+    for (let dx = 0; dx < dstW; dx++) {
+      const { x0, x1, ws } = hWeights[dx];
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let sx = x0, k = 0; sx <= x1; sx++, k++) {
+        const w = ws[k];
+        const o = srcRow + sx * 4;
+        const sa = src[o + 3] / 255;
+        r += src[o] * sa * w;
+        g += src[o + 1] * sa * w;
+        b += src[o + 2] * sa * w;
+        a += sa * w;
+      }
+      const to = tmpRow + dx * 4;
+      tmp[to] = r;
+      tmp[to + 1] = g;
+      tmp[to + 2] = b;
+      tmp[to + 3] = a;
+    }
+  }
+
+  // Vertical pass
+  const dst = new Uint8Array(dstW * dstH * 4);
+  const scaleY = srcH / dstH;
+  const supportY = 3 * Math.max(1, scaleY);
+  const vWeights = new Array(dstH);
+  for (let dy = 0; dy < dstH; dy++) {
+    const center = (dy + 0.5) * scaleY - 0.5;
+    const y0 = Math.max(0, Math.floor(center - supportY));
+    const y1 = Math.min(srcH - 1, Math.ceil(center + supportY));
+    const ws = [];
+    let sum = 0;
+    for (let sy = y0; sy <= y1; sy++) {
+      const w = lanczos3((sy - center) / Math.max(1, scaleY));
+      ws.push(w);
+      sum += w;
+    }
+    const inv = sum !== 0 ? 1 / sum : 1;
+    for (let k = 0; k < ws.length; k++) ws[k] *= inv;
+    vWeights[dy] = { y0, y1, ws };
+  }
+
+  for (let dy = 0; dy < dstH; dy++) {
+    const { y0, y1, ws } = vWeights[dy];
+    const dstRow = dy * dstW * 4;
+    for (let dx = 0; dx < dstW; dx++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let sy = y0, k = 0; sy <= y1; sy++, k++) {
+        const w = ws[k];
+        const to = (sy * dstW + dx) * 4;
+        r += tmp[to] * w;
+        g += tmp[to + 1] * w;
+        b += tmp[to + 2] * w;
+        a += tmp[to + 3] * w;
+      }
+      const out = dstRow + dx * 4;
+      const ca = clamp(a, 0, 1);
+      if (ca > 1e-4) {
+        dst[out] = clampByte(r / ca);
+        dst[out + 1] = clampByte(g / ca);
+        dst[out + 2] = clampByte(b / ca);
+        dst[out + 3] = clampByte(ca * 255);
+      } else {
+        dst[out] = 0;
+        dst[out + 1] = 0;
+        dst[out + 2] = 0;
+        dst[out + 3] = 0;
+      }
+    }
+  }
+  return dst;
+}
+
+// Crisp geometric uppercase monospace stroke glyphs normalized to [0..1] x [0..1]
+const SEAL_MONO_GLYPHS = {
+  A: [[0.08, 1, 0.5, 0], [0.5, 0, 0.92, 1], [0.22, 0.68, 0.78, 0.68]],
+  B: [[0.14, 0, 0.14, 1], [0.14, 0, 0.68, 0], [0.68, 0, 0.86, 0.14], [0.86, 0.14, 0.86, 0.34], [0.86, 0.34, 0.68, 0.48], [0.14, 0.48, 0.72, 0.48], [0.72, 0.48, 0.9, 0.62], [0.9, 0.62, 0.9, 0.86], [0.9, 0.86, 0.72, 1], [0.14, 1, 0.72, 1]],
+  C: [[0.88, 0.18, 0.7, 0], [0.7, 0, 0.32, 0], [0.32, 0, 0.14, 0.2], [0.14, 0.2, 0.14, 0.8], [0.14, 0.8, 0.32, 1], [0.32, 1, 0.7, 1], [0.7, 1, 0.88, 0.82]],
+  D: [[0.14, 0, 0.14, 1], [0.14, 0, 0.58, 0], [0.58, 0, 0.88, 0.24], [0.88, 0.24, 0.88, 0.76], [0.88, 0.76, 0.58, 1], [0.14, 1, 0.58, 1]],
+  E: [[0.16, 0, 0.16, 1], [0.16, 0, 0.88, 0], [0.16, 0.49, 0.76, 0.49], [0.16, 1, 0.88, 1]],
+  F: [[0.16, 0, 0.16, 1], [0.16, 0, 0.88, 0], [0.16, 0.5, 0.74, 0.5]],
+  G: [[0.88, 0.18, 0.68, 0], [0.68, 0, 0.32, 0], [0.32, 0, 0.14, 0.2], [0.14, 0.2, 0.14, 0.8], [0.14, 0.8, 0.32, 1], [0.32, 1, 0.72, 1], [0.72, 1, 0.88, 0.82], [0.88, 0.82, 0.88, 0.52], [0.54, 0.52, 0.88, 0.52]],
+  H: [[0.14, 0, 0.14, 1], [0.86, 0, 0.86, 1], [0.14, 0.5, 0.86, 0.5]],
+  I: [[0.22, 0, 0.78, 0], [0.5, 0, 0.5, 1], [0.22, 1, 0.78, 1]],
+  J: [[0.78, 0, 0.78, 0.78], [0.78, 0.78, 0.58, 1], [0.58, 1, 0.28, 1], [0.28, 1, 0.14, 0.82]],
+  K: [[0.14, 0, 0.14, 1], [0.86, 0, 0.18, 0.52], [0.36, 0.38, 0.88, 1]],
+  L: [[0.16, 0, 0.16, 1], [0.16, 1, 0.88, 1]],
+  M: [[0.1, 1, 0.1, 0], [0.1, 0, 0.5, 0.62], [0.5, 0.62, 0.9, 0], [0.9, 0, 0.9, 1]],
+  N: [[0.14, 1, 0.14, 0], [0.14, 0, 0.86, 1], [0.86, 1, 0.86, 0]],
+  O: [[0.32, 0, 0.68, 0], [0.68, 0, 0.88, 0.2], [0.88, 0.2, 0.88, 0.8], [0.88, 0.8, 0.68, 1], [0.68, 1, 0.32, 1], [0.32, 1, 0.12, 0.8], [0.12, 0.8, 0.12, 0.2], [0.12, 0.2, 0.32, 0]],
+  P: [[0.16, 0, 0.16, 1], [0.16, 0, 0.68, 0], [0.68, 0, 0.88, 0.16], [0.88, 0.16, 0.88, 0.38], [0.88, 0.38, 0.68, 0.54], [0.16, 0.54, 0.68, 0.54]],
+  Q: [[0.32, 0, 0.68, 0], [0.68, 0, 0.88, 0.2], [0.88, 0.2, 0.88, 0.78], [0.88, 0.78, 0.68, 0.98], [0.68, 0.98, 0.32, 0.98], [0.32, 0.98, 0.12, 0.78], [0.12, 0.78, 0.12, 0.2], [0.12, 0.2, 0.32, 0], [0.58, 0.72, 0.92, 1.04]],
+  R: [[0.16, 0, 0.16, 1], [0.16, 0, 0.68, 0], [0.68, 0, 0.86, 0.16], [0.86, 0.16, 0.86, 0.36], [0.86, 0.36, 0.68, 0.52], [0.16, 0.52, 0.68, 0.52], [0.56, 0.52, 0.88, 1]],
+  S: [[0.86, 0.16, 0.68, 0], [0.68, 0, 0.32, 0], [0.32, 0, 0.14, 0.16], [0.14, 0.16, 0.14, 0.34], [0.14, 0.34, 0.32, 0.48], [0.32, 0.48, 0.68, 0.52], [0.68, 0.52, 0.88, 0.66], [0.88, 0.66, 0.88, 0.84], [0.88, 0.84, 0.68, 1], [0.68, 1, 0.3, 1], [0.3, 1, 0.12, 0.84]],
+  T: [[0.08, 0, 0.92, 0], [0.5, 0, 0.5, 1]],
+  U: [[0.14, 0, 0.14, 0.78], [0.14, 0.78, 0.34, 1], [0.34, 1, 0.66, 1], [0.66, 1, 0.86, 0.78], [0.86, 0.78, 0.86, 0]],
+  V: [[0.08, 0, 0.5, 1], [0.5, 1, 0.92, 0]],
+  W: [[0.06, 0, 0.26, 1], [0.26, 1, 0.5, 0.34], [0.5, 0.34, 0.74, 1], [0.74, 1, 0.94, 0]],
+  X: [[0.12, 0, 0.88, 1], [0.88, 0, 0.12, 1]],
+  Y: [[0.1, 0, 0.5, 0.5], [0.9, 0, 0.5, 0.5], [0.5, 0.5, 0.5, 1]],
+  Z: [[0.12, 0, 0.88, 0], [0.88, 0, 0.12, 1], [0.12, 1, 0.88, 1]],
+  0: [[0.32, 0, 0.68, 0], [0.68, 0, 0.88, 0.2], [0.88, 0.2, 0.88, 0.8], [0.88, 0.8, 0.68, 1], [0.68, 1, 0.32, 1], [0.32, 1, 0.12, 0.8], [0.12, 0.8, 0.12, 0.2], [0.12, 0.2, 0.32, 0], [0.22, 0.8, 0.78, 0.2]],
+  1: [[0.24, 0.2, 0.5, 0], [0.5, 0, 0.5, 1], [0.22, 1, 0.82, 1]],
+  2: [[0.14, 0.2, 0.32, 0], [0.32, 0, 0.7, 0], [0.7, 0, 0.86, 0.18], [0.86, 0.18, 0.86, 0.38], [0.86, 0.38, 0.14, 1], [0.14, 1, 0.88, 1]],
+  3: [[0.14, 0.14, 0.32, 0], [0.32, 0, 0.7, 0], [0.7, 0, 0.86, 0.16], [0.86, 0.16, 0.86, 0.36], [0.86, 0.36, 0.66, 0.48], [0.4, 0.48, 0.66, 0.48], [0.66, 0.48, 0.88, 0.62], [0.88, 0.62, 0.88, 0.84], [0.88, 0.84, 0.68, 1], [0.68, 1, 0.3, 1], [0.3, 1, 0.12, 0.86]],
+  4: [[0.72, 1, 0.72, 0], [0.72, 0, 0.12, 0.66], [0.12, 0.66, 0.9, 0.66]],
+  5: [[0.84, 0, 0.16, 0], [0.16, 0, 0.16, 0.46], [0.16, 0.46, 0.68, 0.46], [0.68, 0.46, 0.86, 0.62], [0.86, 0.62, 0.86, 0.84], [0.86, 0.84, 0.68, 1], [0.68, 1, 0.28, 1], [0.28, 1, 0.12, 0.86]],
+  '-': [[0.16, 0.5, 0.84, 0.5]],
+  '/': [[0.2, 1, 0.8, 0]],
+};
+
+class SealCanvas {
+  constructor(width, height) {
+    this.width = width;
+    this.height = height;
+    this.data = new Uint8Array(width * height * 4);
+  }
+
+  blend(x, y, rgba, cov = 1) {
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) return;
+    const sa = (rgba[3] / 255) * cov;
+    if (sa <= 0.001) return;
+    const idx = (y * this.width + x) * 4;
+    if (sa >= 0.999) {
+      this.data[idx] = rgba[0];
+      this.data[idx + 1] = rgba[1];
+      this.data[idx + 2] = rgba[2];
+      this.data[idx + 3] = 255;
+      return;
+    }
+    const da = this.data[idx + 3] / 255;
+    const outA = sa + da * (1 - sa);
+    if (outA <= 0) return;
+    this.data[idx] = Math.round((rgba[0] * sa + this.data[idx] * da * (1 - sa)) / outA);
+    this.data[idx + 1] = Math.round((rgba[1] * sa + this.data[idx + 1] * da * (1 - sa)) / outA);
+    this.data[idx + 2] = Math.round((rgba[2] * sa + this.data[idx + 2] * da * (1 - sa)) / outA);
+    this.data[idx + 3] = Math.round(outA * 255);
+  }
+
+  fillCircle(cx, cy, r, color) {
+    const col = hexToRgba(color);
+    const x0 = Math.max(0, Math.floor(cx - r - 2));
+    const x1 = Math.min(this.width - 1, Math.ceil(cx + r + 2));
+    const y0 = Math.max(0, Math.floor(cy - r - 2));
+    const y1 = Math.min(this.height - 1, Math.ceil(cy + r + 2));
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const d = Math.hypot(dx, dy) - r;
+        if (d < 0.75) {
+          this.blend(px, py, col, clamp(0.5 - d, 0, 1));
+        }
+      }
+    }
+  }
+
+  strokeCircle(cx, cy, r, strokeWidth, color) {
+    const col = hexToRgba(color);
+    const half = strokeWidth / 2;
+    const x0 = Math.max(0, Math.floor(cx - r - half - 2));
+    const x1 = Math.min(this.width - 1, Math.ceil(cx + r + half + 2));
+    const y0 = Math.max(0, Math.floor(cy - r - half - 2));
+    const y1 = Math.min(this.height - 1, Math.ceil(cy + r + half + 2));
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const d = Math.abs(Math.hypot(dx, dy) - r) - half;
+        if (d < 0.75) {
+          this.blend(px, py, col, clamp(0.5 - d, 0, 1));
+        }
+      }
+    }
+  }
+
+  fillRoundedRect(x, y, w, h, r, color) {
+    const col = hexToRgba(color);
+    const rad = Math.min(r, w / 2, h / 2);
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    const bx = w / 2 - rad;
+    const by = h / 2 - rad;
+    const x0 = Math.max(0, Math.floor(x - 2));
+    const x1 = Math.min(this.width - 1, Math.ceil(x + w + 2));
+    const y0 = Math.max(0, Math.floor(y - 2));
+    const y1 = Math.min(this.height - 1, Math.ceil(y + h + 2));
+    for (let py = y0; py <= y1; py++) {
+      const qy = Math.abs(py + 0.5 - cy) - by;
+      for (let px = x0; px <= x1; px++) {
+        const qx = Math.abs(px + 0.5 - cx) - bx;
+        const d = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - rad;
+        if (d < 0.75) {
+          this.blend(px, py, col, clamp(0.5 - d, 0, 1));
+        }
+      }
+    }
+  }
+
+  strokeRoundedRect(x, y, w, h, r, strokeWidth, color) {
+    const col = hexToRgba(color);
+    const rad = Math.min(r, w / 2, h / 2);
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    const bx = w / 2 - rad;
+    const by = h / 2 - rad;
+    const half = strokeWidth / 2;
+    const pad = Math.ceil(half + 2);
+    const x0 = Math.max(0, Math.floor(x - pad));
+    const x1 = Math.min(this.width - 1, Math.ceil(x + w + pad));
+    const y0 = Math.max(0, Math.floor(y - pad));
+    const y1 = Math.min(this.height - 1, Math.ceil(y + h + pad));
+    for (let py = y0; py <= y1; py++) {
+      const qy = Math.abs(py + 0.5 - cy) - by;
+      for (let px = x0; px <= x1; px++) {
+        const qx = Math.abs(px + 0.5 - cx) - bx;
+        const d = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - rad;
+        const edge = Math.abs(d) - half;
+        if (edge < 0.75) {
+          this.blend(px, py, col, clamp(0.5 - edge, 0, 1));
+        }
+      }
+    }
+  }
+
+  fillLine(x1, y1, x2, y2, thickness, color) {
+    const col = hexToRgba(color);
+    const half = thickness / 2;
+    const pad = Math.ceil(half + 2);
+    const minX = Math.max(0, Math.floor(Math.min(x1, x2) - pad));
+    const maxX = Math.min(this.width - 1, Math.ceil(Math.max(x1, x2) + pad));
+    const minY = Math.max(0, Math.floor(Math.min(y1, y2) - pad));
+    const maxY = Math.min(this.height - 1, Math.ceil(Math.max(y1, y2) + pad));
+    const vx = x2 - x1;
+    const vy = y2 - y1;
+    const len2 = vx * vx + vy * vy || 1;
+    for (let py = minY; py <= maxY; py++) {
+      for (let px = minX; px <= maxX; px++) {
+        const wx = px + 0.5 - x1;
+        const wy = py + 0.5 - y1;
+        const t = clamp((wx * vx + wy * vy) / len2, 0, 1);
+        const dx = wx - vx * t;
+        const dy = wy - vy * t;
+        const d = Math.hypot(dx, dy) - half;
+        if (d < 0.75) {
+          this.blend(px, py, col, clamp(0.5 - d, 0, 1));
+        }
+      }
+    }
+  }
+
+  fillPolygon(points, color) {
+    const col = hexToRgba(color);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const [px, py] of points) {
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+    }
+    const x0 = Math.max(0, Math.floor(minX - 2));
+    const x1 = Math.min(this.width - 1, Math.ceil(maxX + 2));
+    const y0 = Math.max(0, Math.floor(minY - 2));
+    const y1 = Math.min(this.height - 1, Math.ceil(maxY + 2));
+    const n = points.length;
+
+    for (let py = y0; py <= y1; py++) {
+      const y = py + 0.5;
+      for (let px = x0; px <= x1; px++) {
+        const x = px + 0.5;
+        let inside = false;
+        let minDist2 = Infinity;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+          const xi = points[i][0];
+          const yi = points[i][1];
+          const xj = points[j][0];
+          const yj = points[j][1];
+          if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi) {
+            inside = !inside;
+          }
+          const dx = xj - xi;
+          const dy = yj - yi;
+          const l2 = dx * dx + dy * dy || 1;
+          const t = clamp(((x - xi) * dx + (y - yi) * dy) / l2, 0, 1);
+          const ex = x - (xi + t * dx);
+          const ey = y - (yi + t * dy);
+          const d2 = ex * ex + ey * ey;
+          if (d2 < minDist2) minDist2 = d2;
+        }
+        const dist = Math.sqrt(minDist2);
+        const signed = inside ? -dist : dist;
+        if (signed < 0.75) {
+          this.blend(px, py, col, clamp(0.5 - signed, 0, 1));
+        }
+      }
+    }
+  }
+
+  // O(1)-per-pixel exact SDF for symmetric N-tooth serrated tax-stamp rosette
+  fillRosette(cx, cy, rOuter, notches, toothDepth, color) {
+    const col = hexToRgba(color);
+    const rInner = rOuter - toothDepth;
+    const total = notches * 2;
+    const step = (2 * Math.PI) / total;
+    const verts = new Array(total);
+    for (let i = 0; i < total; i++) {
+      const ang = -Math.PI / 2 + i * step;
+      const r = i % 2 === 0 ? rOuter : rInner;
+      verts[i] = [cx + Math.cos(ang) * r, cy + Math.sin(ang) * r];
+    }
+
+    const x0 = Math.max(0, Math.floor(cx - rOuter - 2));
+    const x1 = Math.min(this.width - 1, Math.ceil(cx + rOuter + 2));
+    const y0 = Math.max(0, Math.floor(cy - rOuter - 2));
+    const y1 = Math.min(this.height - 1, Math.ceil(cy + rOuter + 2));
+    const rInnerSafe2 = (rInner - 2) * (rInner - 2);
+    const rOuterSafe2 = (rOuter + 2) * (rOuter + 2);
+
+    for (let py = y0; py <= y1; py++) {
+      const y = py + 0.5;
+      const dy = y - cy;
+      const dy2 = dy * dy;
+      for (let px = x0; px <= x1; px++) {
+        const x = px + 0.5;
+        const dx = x - cx;
+        const dist2 = dx * dx + dy2;
+        if (dist2 <= rInnerSafe2) {
+          this.blend(px, py, col, 1);
+          continue;
+        }
+        if (dist2 >= rOuterSafe2) continue;
+
+        let relAng = Math.atan2(dy, dx) + Math.PI / 2;
+        if (relAng < 0) relAng += 2 * Math.PI;
+        const sector = Math.floor(relAng / step) % total;
+
+        // Check nearest sector edge and its 2 neighbors for exact signed distance
+        let minDist2 = Infinity;
+        let inside = false;
+        const pA = verts[sector];
+        const pB = verts[(sector + 1) % total];
+        // Cross product determines side of the convex/star sector edge relative to center
+        const cross = (pB[0] - pA[0]) * (y - pA[1]) - (pB[1] - pA[1]) * (x - pA[0]);
+        inside = cross >= 0;
+
+        for (let off = -1; off <= 1; off++) {
+          const i0 = (sector + off + total) % total;
+          const i1 = (i0 + 1) % total;
+          const x1e = verts[i0][0];
+          const y1e = verts[i0][1];
+          const ex = verts[i1][0] - x1e;
+          const ey = verts[i1][1] - y1e;
+          const l2 = ex * ex + ey * ey || 1;
+          const t = clamp(((x - x1e) * ex + (y - y1e) * ey) / l2, 0, 1);
+          const rx = x - (x1e + t * ex);
+          const ry = y - (y1e + t * ey);
+          const d2 = rx * rx + ry * ry;
+          if (d2 < minDist2) minDist2 = d2;
+        }
+
+        const signed = inside ? -Math.sqrt(minDist2) : Math.sqrt(minDist2);
+        if (signed < 0.75) {
+          this.blend(px, py, col, clamp(0.5 - signed, 0, 1));
+        }
+      }
+    }
+  }
+
+  fillStar4(cx, cy, rOuter, rInner, color) {
+    const pts = [];
+    for (let i = 0; i < 8; i++) {
+      const ang = -Math.PI / 2 + i * (Math.PI / 4);
+      const r = i % 2 === 0 ? rOuter : rInner;
+      pts.push([cx + Math.cos(ang) * r, cy + Math.sin(ang) * r]);
+    }
+    this.fillPolygon(pts, color);
+  }
+
+  blitClippedCircle(srcImg, dstX, dstY, dstW, dstH, clipCx, clipCy, clipR) {
+    const xStart = Math.max(0, Math.floor(Math.max(dstX, clipCx - clipR - 2)));
+    const xEnd = Math.min(this.width - 1, Math.ceil(Math.min(dstX + dstW, clipCx + clipR + 2)) - 1);
+    const yStart = Math.max(0, Math.floor(Math.max(dstY, clipCy - clipR - 2)));
+    const yEnd = Math.min(this.height - 1, Math.ceil(Math.min(dstY + dstH, clipCy + clipR + 2)) - 1);
+    const scaleX = srcImg.width / dstW;
+    const scaleY = srcImg.height / dstH;
+
+    for (let py = yStart; py <= yEnd; py++) {
+      const syA = (py - dstY) * scaleY;
+      const syB = (py + 1 - dstY) * scaleY;
+      const iy0 = Math.max(0, Math.floor(syA));
+      const iy1 = Math.min(srcImg.height - 1, Math.ceil(syB) - 1);
+      const cdy = py + 0.5 - clipCy;
+
+      for (let px = xStart; px <= xEnd; px++) {
+        const cd = Math.hypot(px + 0.5 - clipCx, cdy) - clipR;
+        if (cd >= 0.75) continue;
+        const clipCov = clamp(0.5 - cd, 0, 1);
+
+        const sxA = (px - dstX) * scaleX;
+        const sxB = (px + 1 - dstX) * scaleX;
+        const ix0 = Math.max(0, Math.floor(sxA));
+        const ix1 = Math.min(srcImg.width - 1, Math.ceil(sxB) - 1);
+
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let sumA = 0;
+        let totalW = 0;
+
+        for (let iy = iy0; iy <= iy1; iy++) {
+          const wy = Math.min(iy + 1, syB) - Math.max(iy, syA);
+          if (wy <= 0) continue;
+          const rowBase = iy * srcImg.width;
+          for (let ix = ix0; ix <= ix1; ix++) {
+            const wx = Math.min(ix + 1, sxB) - Math.max(ix, sxA);
+            if (wx <= 0) continue;
+            const w = wx * wy;
+            const si = (rowBase + ix) * 4;
+            const a = srcImg.data[si + 3] / 255;
+            sumR += srcImg.data[si] * a * w;
+            sumG += srcImg.data[si + 1] * a * w;
+            sumB += srcImg.data[si + 2] * a * w;
+            sumA += a * w;
+            totalW += w;
+          }
+        }
+
+        if (totalW <= 0 || sumA <= 1e-4) continue;
+        const avgA = clamp(sumA / totalW, 0, 1);
+        const r = clampByte(sumR / sumA);
+        const g = clampByte(sumG / sumA);
+        const b = clampByte(sumB / sumA);
+        this.blend(px, py, [r, g, b, clampByte(avgA * 255)], clipCov);
+      }
+    }
+  }
+
+  measureMonoText(text, fontSize, opts = {}) {
+    const str = String(text).toUpperCase();
+    const charW = fontSize * (opts.aspect ?? 0.6);
+    const tracking = fontSize * (opts.letterSpacing ?? 0.16);
+    const advanceOf = (ch) => {
+      if (ch === ' ') return charW * 0.55;
+      if (ch === '·') return charW * 0.48;
+      if (ch === 'I' || ch === '1') return charW * 0.65;
+      return charW;
+    };
+    let totalW = 0;
+    for (let i = 0; i < str.length; i++) {
+      totalW += advanceOf(str[i]);
+      if (i < str.length - 1) totalW += tracking;
+    }
+    return { totalW, charW, tracking, advanceOf, str };
+  }
+
+  drawMonoText(text, x, y, fontSize, strokeWidth, color, opts = {}) {
+    const { totalW, tracking, advanceOf, str } = this.measureMonoText(text, fontSize, opts);
+    let cursorX = x;
+    if (opts.align === 'center') cursorX = x - totalW / 2;
+    else if (opts.align === 'right') cursorX = x - totalW;
+
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      const adv = advanceOf(ch);
+      if (ch === '·') {
+        this.fillCircle(cursorX + adv * 0.5, y + fontSize * 0.5, Math.max(1.8, strokeWidth * 0.72), color);
+      } else {
+        const segs = SEAL_MONO_GLYPHS[ch];
+        if (segs) {
+          for (const [x1, y1, x2, y2] of segs) {
+            this.fillLine(
+              cursorX + x1 * adv,
+              y + y1 * fontSize,
+              cursorX + x2 * adv,
+              y + y2 * fontSize,
+              strokeWidth,
+              color
+            );
+          }
+        }
+      }
+      cursorX += adv + tracking;
+    }
+    return totalW;
+  }
+}
+
+const STICKER_CACHE = new Map();
+
+function loadStickerPortrait(alterEgo, rootDir = ROOT) {
+  const filename = `${alterEgo === 'nora' ? 'nora' : 'nate'}-sticker.png`;
+  const candidates = [
+    path.join(rootDir, 'assets', filename),
+    path.join(ROOT, 'assets', filename),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      if (STICKER_CACHE.has(candidate)) return STICKER_CACHE.get(candidate);
+      const decoded = decodePng(fs.readFileSync(candidate));
+      STICKER_CACHE.set(candidate, decoded);
+      return decoded;
+    }
+  }
+  return null;
+}
+
+/**
+ * Renders the canonical 512x512 serrated tax-stamp verification seal PNG
+ * (2x supersampled 1024x1024 -> Lanczos-3 downsample to 512x512, transparent outer canvas).
+ */
+export function renderSealPng(palette, options = {}) {
+  const S = 2; // 2x supersampling -> 1024x1024 -> Lanczos-3 to 512x512
+  const W = 512 * S;
+  const H = 512 * S;
+  const cx = 256 * S;
+  const cy = 256 * S;
+
+  const ground = palette.sealGround || palette.bg0;
+  const surface = palette.sealSurface || palette.bg1;
+  const ink = palette.ink;
+  const primary = palette.sealPrimary || palette.accent;
+  const secondary = palette.sealSecondary || palette.star;
+  const ribbonFill = palette.sealRibbon || palette.accent;
+  const rimOutline = palette.sealRimOutline || (palette.theme === 'dark' ? [250, 247, 242, 56] : [24, 21, 18, 64]);
+
+  const c = new SealCanvas(W, H);
+
+  // 1. Outer 36-tooth serrated tax-stamp rosette (rOuter=238, rInner=222, toothDepth=16)
+  c.fillRosette(cx, cy, 238 * S, 36, 16 * S, primary);
+
+  // 2. Verification ring band
+  c.fillCircle(cx, cy, 210 * S, ground);
+  c.strokeCircle(cx, cy, 203 * S, 5 * S, secondary);
+  c.strokeCircle(cx, cy, 182 * S, 2.5 * S, primary);
+
+  // 3. 6 perimeter 4-point stars at r=192.5 along open left/right arcs (2, 3, 4, 8, 9, 10 o'clock)
+  for (const i of [0, 1, 5, 6, 7, 11]) {
+    const ang = (i * 2 * Math.PI) / 12;
+    const sx = cx + Math.cos(ang) * (192.5 * S);
+    const sy = cy + Math.sin(ang) * (192.5 * S);
+    const starCol = i === 0 || i === 6 ? secondary : primary;
+    c.fillStar4(sx, sy, 8.0 * S, 2.8 * S, starCol);
+  }
+
+  // 4. Centerpiece circular portrait medallion (r=156 surface fill + clipped sticker portrait)
+  c.fillCircle(cx, cy, 156 * S, surface);
+
+  const sticker = loadStickerPortrait(palette.alterEgo, options.rootDir || ROOT);
+  if (sticker) {
+    const charSize = 294 * S;
+    const px = cx - charSize / 2;
+    const py = cy - charSize / 2 + 6 * S;
+    c.blitClippedCircle(sticker, px, py, charSize, charSize, cx, cy, 150 * S);
+  }
+
+  // Crisp 4.5px primary-accent outer rim + subtle 1.5px inner hairline
+  c.strokeCircle(cx, cy, 156 * S, 4.5 * S, primary);
+  c.strokeCircle(cx, cy, 149 * S, 1.5 * S, rimOutline);
+
+  // 5. Top Identity Pill: x=103..409 (w=306, h=40, rx=20), y=54..94
+  const topW = 306 * S;
+  const topH = 40 * S;
+  const topX = cx - topW / 2;
+  const topY = 54 * S;
+  c.fillRoundedRect(topX, topY, topW, topH, 20 * S, ground);
+  c.strokeRoundedRect(topX, topY, topW, topH, 20 * S, 3 * S, primary);
+
+  const topLabel = options.topLabel || `STORYTELLER · ${palette.displayName}`;
+  const topFontSize = 11.4 * S;
+  c.drawMonoText(topLabel, cx, topY + (topH - topFontSize) / 2, topFontSize, 2.1 * S, ink, {
+    align: 'center',
+    aspect: 0.6,
+    letterSpacing: 0.14,
+  });
+
+  // 6. Bottom Verification Ribbon Pill: x=100..412 (w=312, h=44, rx=22), y=406..450
+  const botW = 312 * S;
+  const botH = 44 * S;
+  const botX = cx - botW / 2;
+  const botY = 406 * S;
+  c.fillRoundedRect(botX, botY, botW, botH, 22 * S, ribbonFill);
+  c.strokeRoundedRect(botX, botY, botW, botH, 22 * S, 3.5 * S, ground);
+
+  const botLabel = options.verdictLabel || '3-GATE VERIFIED';
+  const botFontSize = 14.5 * S;
+  const measured = c.measureMonoText(botLabel, botFontSize, { aspect: 0.62, letterSpacing: 0.17 });
+  const checkW = 14 * S;
+  const starW = 14.4 * S;
+  const gap = 12 * S;
+  const groupW = checkW + gap + measured.totalW + gap + starW;
+  const startX = cx - groupW / 2;
+  const midY = botY + botH / 2;
+
+  // Geometric vector checkmark (left)
+  const ckX = startX;
+  const ckStroke = 2.8 * S;
+  c.fillLine(ckX, midY + 0.8 * S, ckX + 4.8 * S, midY + 5.6 * S, ckStroke, '#FFFFFF');
+  c.fillLine(ckX + 4.8 * S, midY + 5.6 * S, ckX + 13.4 * S, midY - 5.6 * S, ckStroke, '#FFFFFF');
+
+  // Centered verification label
+  const textX = startX + checkW + gap;
+  c.drawMonoText(botLabel, textX, midY - botFontSize / 2, botFontSize, 2.4 * S, '#FFFFFF', {
+    align: 'left',
+    aspect: 0.62,
+    letterSpacing: 0.17,
+  });
+
+  // Geometric vector 4-point star (right)
+  const starCx = textX + measured.totalW + gap + starW / 2;
+  c.fillStar4(starCx, midY, 7.2 * S, 2.5 * S, '#FFFFFF');
+
+  const downsampled = lanczosDownsampleRgba(c.data, W, H, 512, 512);
+  return encodePng(512, 512, downsampled);
+}
+
+// ---------------------------------------------------------------------------
 // 5. Crisp Vector SVG Builders (Logo, Gates Badge, Verification Seal)
 //    Note: Every SVG starts directly with `<svg` (zero XML prolog drift).
 // ---------------------------------------------------------------------------
@@ -925,43 +1723,23 @@ export function buildBadgeSvg(palette, labelOverride) {
 `;
 }
 
-export function buildSealSvg(palette, cPathD, wedgePathD, starPathD, personaTagOverride) {
-  const personaTag = escapeXml(personaTagOverride || palette.displayName);
+export function buildSealSvg(palette, pngBufferOrLegacy, personaTagOverride) {
+  // Support both (palette, pngBuffer, personaTagOverride) and legacy 5-arg signature
+  let pngBuffer = Buffer.isBuffer(pngBufferOrLegacy) ? pngBufferOrLegacy : null;
+  let tagOverride = personaTagOverride;
+  if (!pngBuffer && arguments.length >= 5) {
+    tagOverride = arguments[4];
+  }
+  if (!pngBuffer) {
+    pngBuffer = renderSealPng(palette);
+  }
+  const personaTag = escapeXml(tagOverride || palette.displayName);
   const theme = escapeXml(palette.theme);
-  const gradId = escapeXml(`st-seal-${palette.id}`);
-  const bg0 = escapeXml(palette.bg0);
-  const bg1 = escapeXml(palette.bg1);
-  const accent = escapeXml(palette.accent);
-  const cardBorder = escapeXml(palette.cardBorder);
-  const ink = escapeXml(palette.ink);
-  const inkMuted = escapeXml(palette.inkMuted);
-  const star = escapeXml(palette.star);
-  const capBg = escapeXml(palette.capBg);
-  const capFg = escapeXml(palette.capFg);
-  const safeWedge = escapeXml(wedgePathD);
-  const safeC = escapeXml(cPathD);
-  const safeStar = escapeXml(starPathD);
+  const dataUri = `data:image/png;base64,${pngBuffer.toString('base64')}`;
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="StoryTeller Verified Seal — ${personaTag}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="StoryTeller Verification Seal — ${personaTag} (${theme})">
   <title>StoryTeller Verification Seal (${personaTag} · ${theme})</title>
-  <defs>
-    <linearGradient id="${gradId}" x1="12%" y1="8%" x2="88%" y2="92%">
-      <stop offset="0%" stop-color="${bg0}" />
-      <stop offset="100%" stop-color="${bg1}" />
-    </linearGradient>
-  </defs>
-  <circle cx="120" cy="120" r="114" fill="url(#${gradId})" stroke="${accent}" stroke-width="3" />
-  <circle cx="120" cy="120" r="102" fill="none" stroke="${cardBorder}" stroke-width="1.5" stroke-dasharray="4 3" />
-  <circle cx="120" cy="120" r="92" fill="none" stroke="${ink}" stroke-opacity="0.2" stroke-width="1" />
-  <text x="120" y="52" text-anchor="middle" fill="${inkMuted}" font-family="${SANS_FONT_STACK}" font-size="9.5" font-weight="700" letter-spacing="2.2">CREW✦ VERIFIED</text>
-  <g transform="translate(64, 56) scale(0.109)">
-    <path d="${safeWedge}" fill="${accent}" opacity="0.92" />
-    <path d="${safeC}" fill="${ink}" />
-    <path d="${safeStar}" fill="${star}" />
-  </g>
-  <rect x="34" y="162" width="172" height="24" rx="12" fill="${capBg}" />
-  <text x="120" y="178" text-anchor="middle" fill="${capFg}" font-family="${SANS_FONT_STACK}" font-size="9.5" font-weight="700" letter-spacing="1.4">${personaTag}</text>
-  <text x="120" y="203" text-anchor="middle" fill="${inkMuted}" font-family="${SANS_FONT_STACK}" font-size="8.2" font-weight="700" letter-spacing="1.1">PROOF-BACKED · ATTRIBUTION</text>
+  <image href="${dataUri}" x="0" y="0" width="512" height="512" />
 </svg>
 `;
 }
@@ -1037,53 +1815,102 @@ function writeFileNoFollow(dest, buf) {
   }
 }
 
-export function buildAllAssets(rootDir = ROOT, { svgOnly = false } = {}) {
+export const PRESERVED_VENDORED_RASTERS = new Set([
+  'assets/icons/favicon-16x16.png',
+  'assets/icons/favicon-32x32.png',
+  'assets/icons/favicon-48x48.png',
+  'assets/icons/apple-touch-icon.png',
+  'assets/icons/icon-192.png',
+  'assets/icons/icon-512.png',
+  'assets/icons/nate-icon-512.png',
+  'assets/icons/nora-icon-512.png',
+  'assets/icons/nate-dark-icon-512.png',
+  'assets/icons/nora-dark-icon-512.png',
+  'assets/favicon.ico',
+  'favicon.ico',
+]);
+
+export function buildAllAssets(rootDir = ROOT, { svgOnly = false, sealsOnly = false, forceIcons = false } = {}) {
   const assetsDir = path.join(rootDir, 'assets');
   const iconsDir = path.join(assetsDir, 'icons');
   assertSafeTarget(assetsDir, rootDir);
-  if (!svgOnly) {
+  if (!svgOnly && !sealsOnly) {
     assertSafeTarget(iconsDir, rootDir);
     fs.mkdirSync(iconsDir, { recursive: true });
   } else {
     fs.mkdirSync(assetsDir, { recursive: true });
   }
 
-  const starCenter = [764, 738];
-  const cPoly = buildDidotCPolygon(false);
-  const starPoly = buildNorthStarPolygon(starCenter[0], starCenter[1], 216);
-  const nateWedge = buildEditorialWedgePolygon('nate');
-  const noraWedge = buildEditorialWedgePolygon('nora');
+  // Canonical 512x512 serrated tax-stamp verification seal PNGs (4 unique palette/persona renders)
+  const sealNateLightPng = renderSealPng(PALETTES.nateLight, { rootDir });
+  const sealNateDarkPng = renderSealPng(PALETTES.nateDark, { rootDir });
+  const sealNoraLightPng = renderSealPng(PALETTES.noraLight, { rootDir });
+  const sealNoraDarkPng = renderSealPng(PALETTES.noraDark, { rootDir });
 
-  const cPathD = polygonToSvgPath(cPoly);
-  const starPathD = polygonToSvgPath(starPoly);
-  const nateWedgePathD = polygonToSvgPath(nateWedge);
-  const noraWedgePathD = polygonToSvgPath(noraWedge);
+  // Exact PNG/SVG parity wrappers (light-identity default = Narrative Nate Light)
+  const sealNateLightSvg = buildSealSvg(PALETTES.nateLight, sealNateLightPng, 'NARRATIVE NATE');
+  const sealNateDarkSvg = buildSealSvg(PALETTES.nateDark, sealNateDarkPng, 'NARRATIVE NATE');
+  const sealNoraLightSvg = buildSealSvg(PALETTES.noraLight, sealNoraLightPng, 'NARRATIVE NORA');
+  const sealNoraDarkSvg = buildSealSvg(PALETTES.noraDark, sealNoraDarkPng, 'NARRATIVE NORA');
 
-  const svgEntries = [
-    // Logos (default = Narrative Nate, plus explicit alter-egos, light & dark)
-    ['assets/logo.svg', buildLogoSvg(PALETTES.nateLight, cPathD, nateWedgePathD, starPathD)],
-    ['assets/logo-dark.svg', buildLogoSvg(PALETTES.nateDark, cPathD, nateWedgePathD, starPathD)],
-    ['assets/logo-nate.svg', buildLogoSvg(PALETTES.nateLight, cPathD, nateWedgePathD, starPathD)],
-    ['assets/logo-nate-dark.svg', buildLogoSvg(PALETTES.nateDark, cPathD, nateWedgePathD, starPathD)],
-    ['assets/logo-nora.svg', buildLogoSvg(PALETTES.noraLight, cPathD, noraWedgePathD, starPathD)],
-    ['assets/logo-nora-dark.svg', buildLogoSvg(PALETTES.noraDark, cPathD, noraWedgePathD, starPathD)],
-
-    // Badges (default = Narrative Nate; gates: DIFFERENTIATED · PROOF-BACKED · ATTRIBUTION-WIRED)
-    ['assets/badge.svg', buildBadgeSvg(PALETTES.nateLight, 'STORYTELLER · NATE')],
-    ['assets/badge-dark.svg', buildBadgeSvg(PALETTES.nateDark, 'STORYTELLER · NATE')],
-    ['assets/badge-nate.svg', buildBadgeSvg(PALETTES.nateLight, 'STORYTELLER · NATE')],
-    ['assets/badge-nate-dark.svg', buildBadgeSvg(PALETTES.nateDark, 'STORYTELLER · NATE')],
-    ['assets/badge-nora.svg', buildBadgeSvg(PALETTES.noraLight, 'STORYTELLER · NORA')],
-    ['assets/badge-nora-dark.svg', buildBadgeSvg(PALETTES.noraDark, 'STORYTELLER · NORA')],
-
-    // Verification Seals (default = Narrative Nate; light & dark, both alter-egos)
-    ['assets/seal.svg', buildSealSvg(PALETTES.nateLight, cPathD, nateWedgePathD, starPathD, 'NARRATIVE NATE')],
-    ['assets/seal-dark.svg', buildSealSvg(PALETTES.nateDark, cPathD, nateWedgePathD, starPathD, 'NARRATIVE NATE')],
-    ['assets/seal-nate.svg', buildSealSvg(PALETTES.nateLight, cPathD, nateWedgePathD, starPathD, 'NARRATIVE NATE')],
-    ['assets/seal-nate-dark.svg', buildSealSvg(PALETTES.nateDark, cPathD, nateWedgePathD, starPathD, 'NARRATIVE NATE')],
-    ['assets/seal-nora.svg', buildSealSvg(PALETTES.noraLight, cPathD, noraWedgePathD, starPathD, 'NARRATIVE NORA')],
-    ['assets/seal-nora-dark.svg', buildSealSvg(PALETTES.noraDark, cPathD, noraWedgePathD, starPathD, 'NARRATIVE NORA')],
+  const sealSvgEntries = [
+    // Default (Light-identity: seal.* = LIGHT default, seal-light.* = LIGHT, seal-dark.* = DARK)
+    ['assets/seal.svg', sealNateLightSvg],
+    ['assets/seal-light.svg', sealNateLightSvg],
+    ['assets/seal-dark.svg', sealNateDarkSvg],
+    // Dual-variant twins (Nate default polarity + light/dark, Nora default polarity + light/dark)
+    ['assets/seal-nate.svg', sealNateLightSvg],
+    ['assets/seal-nate-light.svg', sealNateLightSvg],
+    ['assets/seal-nate-dark.svg', sealNateDarkSvg],
+    ['assets/seal-nora.svg', sealNoraLightSvg],
+    ['assets/seal-nora-light.svg', sealNoraLightSvg],
+    ['assets/seal-nora-dark.svg', sealNoraDarkSvg],
   ];
+
+  const sealPngEntries = [
+    ['assets/seal.png', sealNateLightPng],
+    ['assets/seal-light.png', sealNateLightPng],
+    ['assets/seal-dark.png', sealNateDarkPng],
+    ['assets/seal-nate.png', sealNateLightPng],
+    ['assets/seal-nate-light.png', sealNateLightPng],
+    ['assets/seal-nate-dark.png', sealNateDarkPng],
+    ['assets/seal-nora.png', sealNoraLightPng],
+    ['assets/seal-nora-light.png', sealNoraLightPng],
+    ['assets/seal-nora-dark.png', sealNoraDarkPng],
+  ];
+
+  const svgEntries = [];
+  if (!sealsOnly) {
+    const starCenter = [764, 738];
+    const cPoly = buildDidotCPolygon(false);
+    const starPoly = buildNorthStarPolygon(starCenter[0], starCenter[1], 216);
+    const nateWedge = buildEditorialWedgePolygon('nate');
+    const noraWedge = buildEditorialWedgePolygon('nora');
+
+    const cPathD = polygonToSvgPath(cPoly);
+    const starPathD = polygonToSvgPath(starPoly);
+    const nateWedgePathD = polygonToSvgPath(nateWedge);
+    const noraWedgePathD = polygonToSvgPath(noraWedge);
+
+    svgEntries.push(
+      // Logos (default = Narrative Nate, plus explicit alter-egos, light & dark)
+      ['assets/logo.svg', buildLogoSvg(PALETTES.nateLight, cPathD, nateWedgePathD, starPathD)],
+      ['assets/logo-dark.svg', buildLogoSvg(PALETTES.nateDark, cPathD, nateWedgePathD, starPathD)],
+      ['assets/logo-nate.svg', buildLogoSvg(PALETTES.nateLight, cPathD, nateWedgePathD, starPathD)],
+      ['assets/logo-nate-dark.svg', buildLogoSvg(PALETTES.nateDark, cPathD, nateWedgePathD, starPathD)],
+      ['assets/logo-nora.svg', buildLogoSvg(PALETTES.noraLight, cPathD, noraWedgePathD, starPathD)],
+      ['assets/logo-nora-dark.svg', buildLogoSvg(PALETTES.noraDark, cPathD, noraWedgePathD, starPathD)],
+
+      // Badges (default = Narrative Nate; gates: DIFFERENTIATED · PROOF-BACKED · ATTRIBUTION-WIRED)
+      ['assets/badge.svg', buildBadgeSvg(PALETTES.nateLight, 'STORYTELLER · NATE')],
+      ['assets/badge-dark.svg', buildBadgeSvg(PALETTES.nateDark, 'STORYTELLER · NATE')],
+      ['assets/badge-nate.svg', buildBadgeSvg(PALETTES.nateLight, 'STORYTELLER · NATE')],
+      ['assets/badge-nate-dark.svg', buildBadgeSvg(PALETTES.nateDark, 'STORYTELLER · NATE')],
+      ['assets/badge-nora.svg', buildBadgeSvg(PALETTES.noraLight, 'STORYTELLER · NORA')],
+      ['assets/badge-nora-dark.svg', buildBadgeSvg(PALETTES.noraDark, 'STORYTELLER · NORA')]
+    );
+  }
+  svgEntries.push(...sealSvgEntries);
 
   const outputs = svgEntries.map(([relPath, svg]) => {
     assertValidSvgXml(svg, relPath);
@@ -1091,77 +1918,94 @@ export function buildAllAssets(rootDir = ROOT, { svgOnly = false } = {}) {
   });
 
   if (!svgOnly) {
+    outputs.push(...sealPngEntries);
+  }
+
+  if (!svgOnly && !sealsOnly) {
+    const starCenter = [764, 738];
+    const cPoly = buildDidotCPolygon(false);
+    const starPoly = buildNorthStarPolygon(starCenter[0], starCenter[1], 216);
+    const nateWedge = buildEditorialWedgePolygon('nate');
+    const noraWedge = buildEditorialWedgePolygon('nora');
+
     const cPolySmall = buildDidotCPolygon(true);
     const starPolySmall = buildNorthStarPolygon(756, 730, 250);
 
-    // Rasterize 512px masters for each alter-ego x theme combination
-    const nateLight512 = renderStorytellerIconRgba(512, PALETTES.nateLight, cPoly, nateWedge, starPoly, starCenter, true);
-    const nateDark512 = renderStorytellerIconRgba(512, PALETTES.nateDark, cPoly, nateWedge, starPoly, starCenter, true);
-    const noraLight512 = renderStorytellerIconRgba(512, PALETTES.noraLight, cPoly, noraWedge, starPoly, starCenter, true);
-    const noraDark512 = renderStorytellerIconRgba(512, PALETTES.noraDark, cPoly, noraWedge, starPoly, starCenter, true);
+    // Rasterize 512px masters for each alter-ego x theme combination (only written if missing or --force-icons)
+    const needsIcons =
+      forceIcons ||
+      [...PRESERVED_VENDORED_RASTERS].some((relPath) => !fs.existsSync(path.join(rootDir, relPath)));
 
-    // Optical <=32px master for razor-sharp favicon legibility
-    const smallMaster256 = renderStorytellerIconRgba(
-      256,
-      PALETTES.nateLight,
-      cPolySmall,
-      nateWedge,
-      starPolySmall,
-      [756, 730],
-      false
-    );
+    if (needsIcons) {
+      const nateLight512 = renderStorytellerIconRgba(512, PALETTES.nateLight, cPoly, nateWedge, starPoly, starCenter, true);
+      const nateDark512 = renderStorytellerIconRgba(512, PALETTES.nateDark, cPoly, nateWedge, starPoly, starCenter, true);
+      const noraLight512 = renderStorytellerIconRgba(512, PALETTES.noraLight, cPoly, noraWedge, starPoly, starCenter, true);
+      const noraDark512 = renderStorytellerIconRgba(512, PALETTES.noraDark, cPoly, noraWedge, starPoly, starCenter, true);
 
-    const rgba16 = downsampleRgba(smallMaster256, 256, 16);
-    const rgba32 = downsampleRgba(smallMaster256, 256, 32);
-    const rgba48 = downsampleRgba(nateLight512, 512, 48);
-    const rgba64 = downsampleRgba(nateLight512, 512, 64);
-    const rgba128 = downsampleRgba(nateLight512, 512, 128);
-    const rgba180 = downsampleRgba(nateLight512, 512, 180);
-    const rgba192 = downsampleRgba(nateLight512, 512, 192);
-    const rgba256 = downsampleRgba(nateLight512, 512, 256);
+      // Optical <=32px master for razor-sharp favicon legibility
+      const smallMaster256 = renderStorytellerIconRgba(
+        256,
+        PALETTES.nateLight,
+        cPolySmall,
+        nateWedge,
+        starPolySmall,
+        [756, 730],
+        false
+      );
 
-    const png16 = encodePng(16, 16, rgba16);
-    const png32 = encodePng(32, 32, rgba32);
-    const png48 = encodePng(48, 48, rgba48);
-    const png180 = encodePng(180, 180, rgba180);
-    const png192 = encodePng(192, 192, rgba192);
-    const png256 = encodePng(256, 256, rgba256);
-    const png512 = encodePng(512, 512, nateLight512);
-    const pngNateDark512 = encodePng(512, 512, nateDark512);
-    const pngNoraLight512 = encodePng(512, 512, noraLight512);
-    const pngNoraDark512 = encodePng(512, 512, noraDark512);
+      const rgba16 = downsampleRgba(smallMaster256, 256, 16);
+      const rgba32 = downsampleRgba(smallMaster256, 256, 32);
+      const rgba48 = downsampleRgba(nateLight512, 512, 48);
+      const rgba64 = downsampleRgba(nateLight512, 512, 64);
+      const rgba128 = downsampleRgba(nateLight512, 512, 128);
+      const rgba180 = downsampleRgba(nateLight512, 512, 180);
+      const rgba192 = downsampleRgba(nateLight512, 512, 192);
+      const rgba256 = downsampleRgba(nateLight512, 512, 256);
 
-    const icoBuf = encodeIco([
-      { size: 16, rgba: rgba16, png: png16 },
-      { size: 32, rgba: rgba32, png: png32 },
-      { size: 48, rgba: rgba48, png: png48 },
-      { size: 64, rgba: rgba64 },
-      { size: 128, rgba: rgba128 },
-      { size: 256, rgba: rgba256, png: png256 },
-    ]);
+      const png16 = encodePng(16, 16, rgba16);
+      const png32 = encodePng(32, 32, rgba32);
+      const png48 = encodePng(48, 48, rgba48);
+      const png180 = encodePng(180, 180, rgba180);
+      const png192 = encodePng(192, 192, rgba192);
+      const png256 = encodePng(256, 256, rgba256);
+      const png512 = encodePng(512, 512, nateLight512);
+      const pngNateDark512 = encodePng(512, 512, nateDark512);
+      const pngNoraLight512 = encodePng(512, 512, noraLight512);
+      const pngNoraDark512 = encodePng(512, 512, noraDark512);
 
-    outputs.push(
-      // Raster PNG icon suite
-      ['assets/icons/favicon-16x16.png', png16],
-      ['assets/icons/favicon-32x32.png', png32],
-      ['assets/icons/favicon-48x48.png', png48],
-      ['assets/icons/apple-touch-icon.png', png180],
-      ['assets/icons/icon-192.png', png192],
-      ['assets/icons/icon-512.png', png512],
-      ['assets/icons/nate-icon-512.png', png512],
-      ['assets/icons/nora-icon-512.png', pngNoraLight512],
-      ['assets/icons/nate-dark-icon-512.png', pngNateDark512],
-      ['assets/icons/nora-dark-icon-512.png', pngNoraDark512],
+      const icoBuf = encodeIco([
+        { size: 16, rgba: rgba16, png: png16 },
+        { size: 32, rgba: rgba32, png: png32 },
+        { size: 48, rgba: rgba48, png: png48 },
+        { size: 64, rgba: rgba64 },
+        { size: 128, rgba: rgba128 },
+        { size: 256, rgba: rgba256, png: png256 },
+      ]);
 
-      // Multi-size ICO favicons
-      ['assets/favicon.ico', icoBuf],
-      ['favicon.ico', icoBuf]
-    );
+      outputs.push(
+        ['assets/icons/favicon-16x16.png', png16],
+        ['assets/icons/favicon-32x32.png', png32],
+        ['assets/icons/favicon-48x48.png', png48],
+        ['assets/icons/apple-touch-icon.png', png180],
+        ['assets/icons/icon-192.png', png192],
+        ['assets/icons/icon-512.png', png512],
+        ['assets/icons/nate-icon-512.png', png512],
+        ['assets/icons/nora-icon-512.png', pngNoraLight512],
+        ['assets/icons/nate-dark-icon-512.png', pngNateDark512],
+        ['assets/icons/nora-dark-icon-512.png', pngNoraDark512],
+        ['assets/favicon.ico', icoBuf],
+        ['favicon.ico', icoBuf]
+      );
+    }
   }
 
   const written = [];
   for (const [relPath, buf] of outputs) {
     const dest = assertSafeTarget(path.join(rootDir, relPath), rootDir);
+    if (!forceIcons && PRESERVED_VENDORED_RASTERS.has(relPath) && fs.existsSync(dest)) {
+      written.push({ path: relPath, bytes: fs.statSync(dest).size, preserved: true });
+      continue;
+    }
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     writeFileNoFollow(dest, buf);
     written.push({ path: relPath, bytes: buf.length });
@@ -1171,9 +2015,15 @@ export function buildAllAssets(rootDir = ROOT, { svgOnly = false } = {}) {
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   const svgOnly = process.argv.includes('--svg-only');
-  const results = buildAllAssets(ROOT, { svgOnly });
-  console.log(`Generated ${results.length} StoryTeller Dual Adaptive visual assets:`);
+  const sealsOnly = process.argv.includes('--seals-only');
+  const forceIcons = process.argv.includes('--force-icons');
+  const results = buildAllAssets(ROOT, { svgOnly, sealsOnly, forceIcons });
+  const preservedCount = results.filter((r) => r.preserved).length;
+  console.log(
+    `Generated ${results.length - preservedCount} StoryTeller Dual Adaptive visual assets (${preservedCount} vendored rasters preserved):`
+  );
   for (const r of results) {
-    console.log(`  - ${r.path.padEnd(36)} ${String(r.bytes).padStart(7)} bytes`);
+    const tag = r.preserved ? ' (preserved)' : '';
+    console.log(`  - ${r.path.padEnd(36)} ${String(r.bytes).padStart(7)} bytes${tag}`);
   }
 }

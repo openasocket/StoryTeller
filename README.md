@@ -23,7 +23,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/version-v0.2.1%20%C2%B7%20AGPL--3.0-111827?style=flat-square&labelColor=1f2937" alt="Version v0.2.1 · AGPL-3.0"></a>
   <a href="INSTALL.md"><img src="https://img.shields.io/badge/harnesses-9%20supported-1d4ed8?style=flat-square&labelColor=111827" alt="9 harnesses supported"></a>
-  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-143%20passing-0f766e?style=flat-square&labelColor=111827" alt="143 tests passing"></a>
+  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-144%20passing-0f766e?style=flat-square&labelColor=111827" alt="144 tests passing"></a>
   <a href="AGENTS.md"><img src="https://img.shields.io/badge/gates-Differentiated%20%C2%B7%20Proof--Backed%20%C2%B7%20Attribution--Wired-b45309?style=flat-square&labelColor=111827" alt="Gates: Differentiated · Proof-Backed · Attribution-Wired"></a>
   <a href="CREW_PROTOCOL.md"><img src="https://img.shields.io/badge/memory-3--Tier%20%C2%B7%20Compartment%20Wall%20%C2%B7%20Anti--Poisoning-4338ca?style=flat-square&labelColor=111827" alt="3-Tier Memory · Compartment Wall · Anti-Poisoning"></a>
 </p>
@@ -40,6 +40,10 @@
   <strong>StoryTeller</strong> drops <strong>Narrative Nate</strong> (default persona; switchable alter-ego: <strong>Narrative Nora</strong> via <code>/nora</code> or <code>/storyteller persona nora</code>) into all 9 AI coding harnesses as your Growth Squad positioning lead alongside <strong>Value Val (<code>RainMaker</code>)</strong>.<br>
   Zero feature-soup, zero unshipped vaporware claims, zero untracked paid spend — every headline maps 1:1 to shipped code and wires straight to conversion attribution.
 </p>
+
+| **Narrative Nate — Verification Seal (Default)** | **Narrative Nora — Verification Seal (Alter-Ego)** |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/seal-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/seal-light.png"><img src="assets/seal.png" width="210" height="210" alt="StoryTeller — Narrative Nate 3-Gate Verification Seal"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="assets/seal-nora-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/seal-nora-light.png"><img src="assets/seal-nora.png" width="210" height="210" alt="StoryTeller — Narrative Nora 3-Gate Verification Seal"></picture> |
 
 ---
 
@@ -282,7 +286,7 @@ npm test   # runs: node --test test/*.test.js
 **143 tests passing across 15 zero-dependency `node:test` suites:**
 - [`test/activation.test.js`](./test/activation.test.js) — Silent standby default, one-shot `/storyteller <prompt>`, session toggles, `/crew` lazy relevance-gated activation, `disable-model-invocation: true`
 - [`test/antigravity-mode.test.js`](./test/antigravity-mode.test.js) — Reversible `1x` skills ↔ `4x` agents round-trip, manifest `"agents"` stripping/restoration, symlink & oversized-file fail-closed guards
-- [`test/assets-xml.test.js`](./test/assets-xml.test.js) — Strict XML validation of all 18 `assets/*.svg` files, font-stack parity, XML escaping, safe target symlink guards
+- [`test/assets-xml.test.js`](./test/assets-xml.test.js) — Strict XML validation of all 21 `assets/*.svg` files, 512×512 serrated tax-stamp seal PNG/SVG parity & transparency checks, XML escaping, safe target symlink guards
 - [`test/attribution-lint.test.js`](./test/attribution-lint.test.js) — Internal `utm_*` pollution, UTM key/value hygiene & `.storyteller.json` `utmCampaign` parity, HTML CTA `data-event` / `data-ph-capture-attribute` matching, symlink/protected-output fail-closed guards, `<= 8 KiB` JSON stdout cap
 - [`test/connectors.test.js`](./test/connectors.test.js) — All 4 read-only connector templates, `INV-16` embedded-secret & mutating-action rejections, enclave fail-closed blocks, `<untrusted_external_human_data>` breakout/smuggling/ANSI/secret defenses, Wayback CDX SSRF defenses, offline `--diff-files`
 - [`test/context-cost-guardrails.test.js`](./test/context-cost-guardrails.test.js) — Standby context-cost & security regressions: skill `description <= 140` UTF-8 bytes & `allow_implicit_invocation: false`, `<= 24 KiB` file cap with zero inline dataset blobs, `0`-byte standby stdout across hooks, static `shell: false` / zero-leak checks, Chrome keychain flags, repo-relative `crew-persona.json` `"tooling"` paths
@@ -319,13 +323,14 @@ StoryTeller ships Dual Adaptive (**Editorial Campaign Light** default / **Launch
 | **Dual Hero Banner** | [`assets/hero-dual.png`](./assets/hero-dual.png) | [`assets/hero-dual-dark.png`](./assets/hero-dual-dark.png) | `1600×760` PNG (HiDPI companion banner) |
 | **Wordmark Logo** | [`assets/logo.svg`](./assets/logo.svg) *(Nate default)* · [`logo-nate.svg`](./assets/logo-nate.svg) · [`logo-nora.svg`](./assets/logo-nora.svg) | [`assets/logo-dark.svg`](./assets/logo-dark.svg) *(Nate default)* · [`logo-nate-dark.svg`](./assets/logo-nate-dark.svg) · [`logo-nora-dark.svg`](./assets/logo-nora-dark.svg) | `520×132` SVG (6 files) |
 | **Compact Gates Badge** | [`assets/badge.svg`](./assets/badge.svg) *(Nate default)* · [`badge-nate.svg`](./assets/badge-nate.svg) · [`badge-nora.svg`](./assets/badge-nora.svg) | [`assets/badge-dark.svg`](./assets/badge-dark.svg) *(Nate default)* · [`badge-nate-dark.svg`](./assets/badge-nate-dark.svg) · [`badge-nora-dark.svg`](./assets/badge-nora-dark.svg) | `600×44` SVG (6 files) |
-| **Verification Seal** | [`assets/seal.svg`](./assets/seal.svg) *(Nate default)* · [`seal-nate.svg`](./assets/seal-nate.svg) · [`seal-nora.svg`](./assets/seal-nora.svg) | [`assets/seal-dark.svg`](./assets/seal-dark.svg) *(Nate default)* · [`seal-nate-dark.svg`](./assets/seal-nate-dark.svg) · [`seal-nora-dark.svg`](./assets/seal-nora-dark.svg) | `240×240` SVG (6 files) |
+| **Verification Seal** | [`assets/seal.png`](./assets/seal.png) · [`seal-light.png`](./assets/seal-light.png) · [`seal-nate.png`](./assets/seal-nate.png) · [`seal-nate-light.png`](./assets/seal-nate-light.png) · [`seal-nora.png`](./assets/seal-nora.png) · [`seal-nora-light.png`](./assets/seal-nora-light.png) *(paired `.svg`)* | [`assets/seal-dark.png`](./assets/seal-dark.png) · [`seal-nate-dark.png`](./assets/seal-nate-dark.png) · [`seal-nora-dark.png`](./assets/seal-nora-dark.png) *(paired `.svg`)* | `512×512` serrated tax-stamp medallion PNG & exact-parity `512×512` SVG (18 files) |
 | **Raster Icons (`assets/icons/`)** | [`icon-1024.png`](./assets/icons/icon-1024.png) (`1024×1024`), [`icon-512.png`](./assets/icons/icon-512.png) / [`icon-nate-512.png`](./assets/icons/icon-nate-512.png) / [`icon-nora-512.png`](./assets/icons/icon-nora-512.png) (`512×512`), [`icon-192.png`](./assets/icons/icon-192.png) (`192×192`), [`apple-touch-icon.png`](./assets/icons/apple-touch-icon.png) (`180×180`), [`favicon-48x48.png`](./assets/icons/favicon-48x48.png), [`favicon-32x32.png`](./assets/icons/favicon-32x32.png), [`favicon-16x16.png`](./assets/icons/favicon-16x16.png) | Legacy `512×512` compatibility copies: [`nate-icon-512.png`](./assets/icons/nate-icon-512.png), [`nate-dark-icon-512.png`](./assets/icons/nate-dark-icon-512.png), [`nora-icon-512.png`](./assets/icons/nora-icon-512.png), [`nora-dark-icon-512.png`](./assets/icons/nora-dark-icon-512.png) | RGBA PNG (`16×16` to `1024×1024`) |
 | **Multi-Size Favicon** | [`favicon.ico`](./favicon.ico) · [`assets/favicon.ico`](./assets/favicon.ico) | Shared multi-resolution icon | 6-frame ICO (`16, 32, 48, 64, 128, 256`) |
 
 **Asset Rebuild Scope ([`scripts/build-assets.mjs`](./scripts/build-assets.mjs)):**
-- `node scripts/build-assets.mjs --svg-only` regenerates **only** the 18 vector Didot `C✦` SVGs (`logo*.svg`, `badge*.svg`, `seal*.svg`) without touching vendored comic-ink rasters.
-- `npm run build:assets` (`node scripts/build-assets.mjs`) regenerates those 18 vector SVGs plus 10 Didot `C✦` monogram PNGs (`favicon-{16x16,32x32,48x48}.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `{nate,nora}{,-dark}-icon-512.png`) and both `.ico` files (`favicon.ico`, `assets/favicon.ico`). It does **not** generate the 8 comic-ink portraits (`hero-dual*.png`, `{nate,nora}*.png`) or `icon-1024.png`/`icon-{nate,nora}-512.png`, and overwrites those 10 standard icon PNGs and both `.ico` files with Didot `C✦` monograms.
+- `node scripts/build-assets.mjs --seals-only` regenerates all 18 canonical `512×512` serrated tax-stamp verification seal files (`assets/seal*.{png,svg}`, 2× supersampled `1024×1024` → Lanczos-3 `512×512`, transparent outer canvas, exact PNG/SVG parity).
+- `node scripts/build-assets.mjs --svg-only` regenerates all 21 SVGs (`logo*.svg`, `badge*.svg`, `seal*.svg`) without touching vendored rasters.
+- `npm run build:assets` (`node scripts/build-assets.mjs`) regenerates all 21 SVGs and all 9 `seal*.png` medallions while preserving existing vendored comic-ink portraits, `assets/icons/*.png`, and `.ico` files (pass `--force-icons` to rebuild monogram icons/favicons).
 
 ---
 
