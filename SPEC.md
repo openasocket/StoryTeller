@@ -1,6 +1,6 @@
 # StoryTeller (`Narrative Nate / Nora` — Nathan ↔ Nora) — Technical Specification
 
-> **Proof-Backed & Attribution-Wired Launch Invariant:** StoryTeller (`Narrative Nate / Nora`, `v0.1.8`) crafts differentiated ICP positioning, proof-backed narratives, compounding SEO/AEO surfaces, and attribution-wired launch funnels in direct partnership with `RainMaker` (`Value Val`). StoryTeller **never** publishes unverified vaporware claims, approves untracked paid spend, or asserts formal regulatory certifications inside regulated enclaves (enforcing *"Control Readiness & Pre-Assessment Evidence"* under `INV-DC-10`).
+> **Proof-Backed & Attribution-Wired Launch Invariant:** StoryTeller (`Narrative Nate / Nora`, `v0.2.0`) crafts differentiated ICP positioning, proof-backed narratives, compounding SEO/AEO surfaces, and attribution-wired launch funnels in direct partnership with `RainMaker` (`Value Val`). StoryTeller **never** publishes unverified vaporware claims, approves untracked paid spend, or asserts formal regulatory certifications inside regulated enclaves (enforcing *"Control Readiness & Pre-Assessment Evidence"* under `INV-DC-10`).
 
 ---
 
@@ -8,7 +8,7 @@
 
 | Attribute | Locked Value |
 | :--- | :--- |
-| **Handle / Repository** | `StoryTeller` (`v0.1.8`, `openasocket/StoryTeller`); slash commands (`/`, `@`, `$` prefixes): `/storyteller`, `/nate`, `/nathan`, `/nora`, `/storyteller-memory`, `/crew`, plus `stop storyteller` |
+| **Handle / Repository** | `StoryTeller` (`v0.2.0`, `openasocket/StoryTeller`); slash commands (`/`, `@`, `$` prefixes): `/storyteller`, `/nate`, `/nathan`, `/nora`, `/storyteller-memory`, `/crew`, plus `stop storyteller` |
 | **Alter-Ego Pair** | **Narrative Nate** (`Nathan`, default `nate`) ↔ **Narrative Nora** (`Nora`) |
 | **Role & Squad** | **Growth Squad** — Strategic Marketing & Positioning (ICP wedges, proof-backed copy, SEO/AEO clusters, attribution-wired launches) |
 | **Visual Theme Posture** | Dual Adaptive — **Editorial Campaign Light** *(default)* / **Launch Night Dark**, harmonized under the Crew Universe Didot `C✦` / `Crew✦` house typography |
@@ -38,7 +38,7 @@ StoryTeller/
 ├── LICENSE                             # GNU AGPL-3.0-only License
 ├── README.md                           # Product overview, 3 Gates, skills, commands, vendored assets & 9-harness install guide
 ├── SPEC.md                             # This technical specification
-├── package.json                        # Zero-dependency Node >=18 manifest (v0.1.8), bin: storyteller-sync, pi entry
+├── package.json                        # Zero-dependency Node >=18 manifest (v0.2.0), bin: storyteller-sync, pi entry
 ├── crew-persona.json                   # §4.5 self-describing persona manifest (priority 80, installerTargets for 9 harnesses)
 ├── plugin.json                         # Antigravity CLI & Grok CLI root manifest (skills: "./skills", agents: "./agents", NO hooks key)
 ├── gemini-extension.json               # Gemini CLI manifest (contextFileName: "AGENTS.md")
