@@ -15,6 +15,11 @@ const {
   writeAtomic,
 } = require('./lib');
 const {
+  DEFAULT_MAX_CONFIG_BYTES,
+  readRegularFileBounded,
+  appendFileNoFollow,
+} = require('../lib/fs-safe');
+const {
   MAX_JSONL_BYTES,
   ALLOWED_ENCLAVES,
   REGULATED_ENCLAVES,
@@ -44,7 +49,7 @@ const CREW_PEER_FILES = {
 };
 
 // Strictly censored patterns: URLs, IPv4, IPv6, email addresses, internal hostnames, absolute local paths, and API keys/secrets.
-const SENSITIVE_TEXT = /(?:https?:\/\/\S+|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:internal|corp|local|lan|amazonaws\.com|rds\.amazonaws\.com|svc\.cluster\.local)\b|(?:\/Users\/|\/home\/|\/private\/(?:var|tmp|etc)\/|\/var\/folders\/|\/etc\/|\/tmp\/|\/root\/|\/Volumes\/)\S+|~[A-Za-z0-9._-]*\/\S+|[A-Za-z]:\\(?:Users|Windows|Program Files|Temp|Documents|[^\s"'<>]+)|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{16,}|sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35})\b)/gi;
+const SENSITIVE_TEXT = /(?:https?:\/\/\S+|-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----|\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b|(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b|(?<![A-Za-z0-9._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:internal|corp|local|lan|amazonaws\.com|rds\.amazonaws\.com|svc\.cluster\.local)\b|(?:\/Users\/|\/home\/|\/private\/(?:var|tmp|etc)\/|\/var\/folders\/|\/etc\/|\/tmp\/|\/root\/|\/Volumes\/)\S+|~[A-Za-z0-9._-]*\/\S+|[A-Za-z]:\\(?:Users|Windows|Program Files|Temp|Documents|[^\s"'<>]+)|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{16,}|sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35})\b)/gi;
 
 // Multi-view RT-GATE-01 de-obfuscation constants (matching Crew/crates/crew-core/src/guard.rs).
 const MAX_DECODE_DEPTH = 3;
@@ -209,7 +214,7 @@ function decodeBase64Text(token) {
   const hasUrl = trimmed.includes('-') || trimmed.includes('_');
   if (hasStd && hasUrl) return null;
 
-  const unpadded = trimmed.replace(/=+$/, '');
+  const unpadded = trimmed.replace(/(?<!=)=+$/, '');
   const padCount = trimmed.length - unpadded.length;
   if (padCount > 2 || unpadded.includes('=')) return null;
   if (padCount > 0 && trimmed.length % 4 !== 0) return null;
@@ -272,7 +277,7 @@ function collectBase64Subtokens(span) {
 function isPureBase64Line(line) {
   const trimmed = String(line || '').trim();
   if (trimmed.length < 8) return false;
-  const unpadded = trimmed.replace(/=+$/, '');
+  const unpadded = trimmed.replace(/(?<!=)=+$/, '');
   const pad = trimmed.length - unpadded.length;
   if (pad > 2 || !unpadded) return false;
   return /^[A-Za-z0-9+/_-]+$/.test(unpadded);
@@ -315,9 +320,10 @@ function extractBase64DecodedViews(input) {
       seenDecoded.add(normalized);
       decodedViews.push(normalized);
       if (decodedViews.length < MAX_BASE64_CANDIDATES) {
-        BASE64_SPAN_RE.lastIndex = 0;
+        const nestedRe = new RegExp(BASE64_SPAN_RE.source, 'g');
         let nm;
-        while ((nm = BASE64_SPAN_RE.exec(normalized)) !== null) {
+        while ((nm = nestedRe.exec(normalized)) !== null) {
+          if (decodedViews.length >= MAX_BASE64_CANDIDATES) break;
           for (const nestedCand of collectBase64Subtokens(nm[0])) {
             const nested = decodeBase64Text(nestedCand);
             if (!nested) continue;
@@ -329,14 +335,13 @@ function extractBase64DecodedViews(input) {
             }
           }
         }
-        BASE64_SPAN_RE.lastIndex = 0;
       }
     }
   };
 
-  BASE64_SPAN_RE.lastIndex = 0;
+  const outerRe = new RegExp(BASE64_SPAN_RE.source, 'g');
   let m;
-  while ((m = BASE64_SPAN_RE.exec(s)) !== null) {
+  while ((m = outerRe.exec(s)) !== null) {
     if (seenTokens.size >= MAX_BASE64_CANDIDATES) break;
     for (const cand of collectBase64Subtokens(m[0])) {
       if (seenTokens.size >= MAX_BASE64_CANDIDATES) break;
@@ -345,7 +350,6 @@ function extractBase64DecodedViews(input) {
       pushDecoded(cand);
     }
   }
-  BASE64_SPAN_RE.lastIndex = 0;
 
   for (const block of extractMultilineBase64Blocks(s)) {
     if (seenTokens.size >= MAX_BASE64_CANDIDATES) break;
@@ -829,7 +833,8 @@ function readLedger(root = process.cwd(), env = process.env) {
   const sharedFile = sharedLedgerFile(root);
   try {
     if (fs.existsSync(localFile)) {
-      const localCfg = sanitizeLedger(JSON.parse(fs.readFileSync(localFile, 'utf8')));
+      const raw = readRegularFileBounded(localFile, DEFAULT_MAX_CONFIG_BYTES, 'local storyteller ledger');
+      const localCfg = sanitizeLedger(JSON.parse(raw));
       if (localCfg.shared === false) return localCfg;
     }
   } catch {
@@ -837,7 +842,8 @@ function readLedger(root = process.cwd(), env = process.env) {
   }
   try {
     if (fs.existsSync(sharedFile)) {
-      return sanitizeLedger(JSON.parse(fs.readFileSync(sharedFile, 'utf8')));
+      const raw = readRegularFileBounded(sharedFile, DEFAULT_MAX_CONFIG_BYTES, STORYTELLER_FILE);
+      return sanitizeLedger(JSON.parse(raw));
     }
   } catch {
     // Missing or invalid shared ledger
@@ -964,7 +970,7 @@ function appendRainmakerInbox(root = process.cwd(), proposal = {}, options = {})
   }
 
   const inboxPath = path.join(root, RAINMAKER_INBOX_FILE);
-  fs.appendFileSync(inboxPath, `${line}\n`, 'utf8');
+  appendFileNoFollow(inboxPath, `${line}\n`, RAINMAKER_INBOX_FILE, 0o600);
   return record;
 }
 
@@ -987,7 +993,7 @@ function readVibesSummary(root = process.cwd()) {
 
   if (manifestPresent) {
     try {
-      const m = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+      const m = JSON.parse(readRegularFileBounded(manifestFile, DEFAULT_MAX_CONFIG_BYTES, 'VIBES manifest'));
       if (m && typeof m === 'object') {
         schemaVersion = m.schemaVersion || m.version || null;
         if (Array.isArray(m.artifacts)) {
@@ -1004,7 +1010,7 @@ function readVibesSummary(root = process.cwd()) {
 
   if (annotationsPresent) {
     try {
-      const raw = fs.readFileSync(annotationsFile, 'utf8');
+      const raw = readRegularFileBounded(annotationsFile, DEFAULT_MAX_CONFIG_BYTES, 'VIBES annotations');
       for (const line of raw.split('\n')) {
         const trimmed = line.trim();
         if (!trimmed.startsWith('{')) continue;
@@ -1064,7 +1070,7 @@ function readInboxPendingCount(root = process.cwd()) {
   let total = 0;
   let pending = 0;
   try {
-    const raw = fs.readFileSync(fp, 'utf8');
+    const raw = readRegularFileBounded(fp, DEFAULT_MAX_CONFIG_BYTES, RAINMAKER_INBOX_FILE);
     for (const line of raw.split('\n')) {
       const t = line.trim();
       if (!t.startsWith('{')) continue;
@@ -1090,7 +1096,7 @@ function readCrewPeerStores(root = process.cwd()) {
     const fp = path.join(root, relFile);
     if (!fs.existsSync(fp)) continue;
     try {
-      const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+      const parsed = JSON.parse(readRegularFileBounded(fp, DEFAULT_MAX_CONFIG_BYTES, relFile));
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         peers[key] = parsed;
       }

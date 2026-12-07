@@ -34,6 +34,9 @@ const {
   MAX_MEMORY_CHARS,
   selectMemoryForTurn,
 } = require('../../hooks/memory.js');
+const {
+  readRegularFileBounded,
+} = require('../../lib/fs-safe.js');
 
 let sessionLevel = defaultLevel();
 
@@ -81,9 +84,9 @@ export function assembleContextPayload(workspaceRoot = process.cwd(), env = proc
 }
 
 function parseFrontmatterDescription(raw, fallback) {
-  const fm = raw.match(/^---\s*\n([\s\S]*?)\n---/);
+  const fm = raw.match(/^---[ \t]*\r?\n([\s\S]{0,16384}?)\r?\n---/);
   if (!fm) return fallback;
-  const desc = fm[1].match(/^description:\s*(.+)$/m);
+  const desc = fm[1].match(/^description:[ \t]*(.+)$/m);
   if (!desc) return fallback;
   return desc[1].trim().replace(/^["']|["']$/g, '') || fallback;
 }
@@ -98,13 +101,13 @@ export function loadBundledSkills() {
       .map((ent) => {
         const skillPath = path.join(rootSkillsDir, ent.name, 'SKILL.md');
         if (!fs.existsSync(skillPath)) return null;
-        const raw = fs.readFileSync(skillPath, 'utf8');
+        const raw = readRegularFileBounded(skillPath, 256 * 1024, `skill ${ent.name}`);
         return {
           id: ent.name,
           name: ent.name,
           description: parseFrontmatterDescription(raw, `StoryTeller skill (${ent.name})`),
           path: skillPath,
-          content: raw.replace(/^---[\s\S]*?---\s*/, '').trim(),
+          content: raw.replace(/^---[\s\S]{0,16384}?---[ \t]*\r?\n?/, '').trim(),
         };
       })
       .filter(Boolean);

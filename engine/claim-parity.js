@@ -71,6 +71,8 @@ const { normalizePersona, personaLabel } = require('../hooks/lib');
 const MAX_OUTPUT_BYTES = MAX_DATASET_OUTPUT_BYTES; // 8192
 const MAX_TARGET_BYTES = 2 * 1024 * 1024;
 const MAX_LEDGER_BYTES = 1024 * 1024;
+const MAX_EVIDENCE_FILES = 256;
+const MAX_TOTAL_EVIDENCE_BYTES = 16 * 1024 * 1024;
 const MAX_PROPOSALS_FULL = 24;
 
 const CONTROL_CHAR_RE = /[\r\n\0]/;
@@ -313,18 +315,46 @@ function maskSpanPreservingNewlines(segment) {
  * cross-file `#anchor` / `#L1-L20` references for anchor verification and keeping
  * Windows drive prefixes intact for explicit rejection.
  */
+function stripTrailingLineQualifier(filePart) {
+  let s = String(filePart || '').replace(/(?<!:):+$/, '');
+  // O(N) backward strip of trailing `:line`, `:line-line`, or `:line:col` segments
+  let end = s.length;
+  while (end > 0) {
+    let p = end;
+    while (p > 0 && s.charCodeAt(p - 1) >= 48 && s.charCodeAt(p - 1) <= 57) p -= 1;
+    if (p === end || p === 0) break;
+    const sep = s[p - 1];
+    if (sep === ':') {
+      end = p - 1;
+      continue;
+    }
+    if (sep === '-') {
+      let q = p - 1;
+      while (q > 0 && s.charCodeAt(q - 1) >= 48 && s.charCodeAt(q - 1) <= 57) q -= 1;
+      if (q < p - 1 && q > 0 && s[q - 1] === ':') {
+        end = q - 1;
+        continue;
+      }
+    }
+    break;
+  }
+  return s.slice(0, end).replace(/(?<!:):+$/, '').trim();
+}
+
 function normalizeEvidenceToken(rawToken) {
   let tok = String(rawToken || '').trim();
   if (!tok) return '';
-  tok = tok.replace(/^[`"'(\[{<]+/, '').replace(/[`"')\]}>.,;]+$/, '');
+  tok = tok
+    .replace(/^[`"'(\[{<]+/, '')
+    .replace(/(?<![`"')\]}>.,;])[`"')\]}>.,;]+$/, '');
   if (!tok) return '';
   if (/^https?:\/\//i.test(tok) || /^mailto:/i.test(tok)) return '';
   if (tok.startsWith('-')) return '';
-  if (/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(tok)) return '';
+  if (/^[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}$/.test(tok)) return '';
 
   // Keep absolute paths & Windows paths intact so caller rejects them explicitly
   if (tok.startsWith('/') || WINDOWS_ABS_RE.test(tok)) {
-    return tok.replace(/:+$/, '');
+    return tok.replace(/(?<!:):+$/, '');
   }
 
   const hashIdx = tok.indexOf('#');
@@ -332,7 +362,7 @@ function normalizeEvidenceToken(rawToken) {
   const anchorPart = hashIdx > 0 ? tok.slice(hashIdx + 1).trim() : '';
 
   // Strip trailing :line or :line-line or :line:col from filePart
-  filePart = filePart.replace(/:\d+(?:[:-]\d+)*$/, '').replace(/:+$/, '').trim();
+  filePart = stripTrailingLineQualifier(filePart);
   if (!filePart) return '';
   return anchorPart ? `${filePart}#${anchorPart}` : filePart;
 }
@@ -456,7 +486,7 @@ const LINE_RANGE_ANCHOR_RE = /^L(\d+)(?:-L?(\d+))?$/i;
  * cross-file reference) against `repoRoot` using `lib/fs-safe.js`.
  * Never follows symlinks or resolves paths outside `repoRoot`.
  */
-function verifyEvidenceCitation(citation, repoRoot, anchorCache = null) {
+function verifyEvidenceCitation(citation, repoRoot, anchorCache = null, readBudget = null) {
   const raw = String(citation || '').trim();
   const rootResolved = path.resolve(repoRoot);
 
@@ -494,7 +524,7 @@ function verifyEvidenceCitation(citation, repoRoot, anchorCache = null) {
     };
   }
 
-  const normalized = rawPathPart.replace(/\\/g, '/').replace(/\/+$/, '');
+  const normalized = rawPathPart.replace(/\\/g, '/').replace(/(?<!\/)\/+$/, '');
   const resolved = path.resolve(rootResolved, normalized);
   const rel = path.relative(rootResolved, resolved);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
@@ -554,25 +584,49 @@ function verifyEvidenceCitation(citation, repoRoot, anchorCache = null) {
       if (lineMatch) {
         const startLine = Number(lineMatch[1]);
         const endLine = lineMatch[2] ? Number(lineMatch[2]) : startLine;
-        const content = readRegularFileBounded(resolved, MAX_TARGET_BYTES, 'shippedEvidence', rootResolved);
-        const lineCount = content.split('\n').length;
-        if (startLine < 1 || endLine < startLine || endLine > lineCount) {
-          return {
-            citation: displayCitation,
-            exists: false,
-            kind: 'file',
-            reason: 'invalid-line-anchor',
-            detail: `Cited line range #${decodedAnchor} is out of bounds for ${displayRel} (${lineCount} lines)`,
-          };
+        const canRead =
+          !readBudget ||
+          (readBudget.files < MAX_EVIDENCE_FILES && readBudget.bytes < MAX_TOTAL_EVIDENCE_BYTES);
+        if (canRead) {
+          const remaining = readBudget
+            ? Math.min(MAX_TARGET_BYTES, MAX_TOTAL_EVIDENCE_BYTES - readBudget.bytes)
+            : MAX_TARGET_BYTES;
+          const content = readRegularFileBounded(resolved, remaining, 'shippedEvidence', rootResolved);
+          if (readBudget) {
+            readBudget.files += 1;
+            readBudget.bytes += Buffer.byteLength(content, 'utf8');
+          }
+          const lineCount = content.split('\n').length;
+          if (startLine < 1 || endLine < startLine || endLine > lineCount) {
+            return {
+              citation: displayCitation,
+              exists: false,
+              kind: 'file',
+              reason: 'invalid-line-anchor',
+              detail: `Cited line range #${decodedAnchor} is out of bounds for ${displayRel} (${lineCount} lines)`,
+            };
+          }
         }
       } else if (ANCHOR_DOC_EXTS.has(ext)) {
         let anchors = anchorCache ? anchorCache.get(resolved) : null;
         if (!anchors) {
-          const content = readRegularFileBounded(resolved, MAX_TARGET_BYTES, 'shippedEvidence', rootResolved);
-          anchors = collectAnchors(content, detectFormat(resolved, content));
-          if (anchorCache) anchorCache.set(resolved, anchors);
+          const canRead =
+            !readBudget ||
+            (readBudget.files < MAX_EVIDENCE_FILES && readBudget.bytes < MAX_TOTAL_EVIDENCE_BYTES);
+          if (canRead) {
+            const remaining = readBudget
+              ? Math.min(MAX_TARGET_BYTES, MAX_TOTAL_EVIDENCE_BYTES - readBudget.bytes)
+              : MAX_TARGET_BYTES;
+            const content = readRegularFileBounded(resolved, remaining, 'shippedEvidence', rootResolved);
+            if (readBudget) {
+              readBudget.files += 1;
+              readBudget.bytes += Buffer.byteLength(content, 'utf8');
+            }
+            anchors = collectAnchors(content, detectFormat(resolved, content));
+            if (anchorCache) anchorCache.set(resolved, anchors);
+          }
         }
-        if (!anchors.has(decodedAnchor) && !anchors.has(decodedAnchor.toLowerCase())) {
+        if (anchors && !anchors.has(decodedAnchor) && !anchors.has(decodedAnchor.toLowerCase())) {
           return {
             citation: displayCitation,
             exists: false,
@@ -635,6 +689,7 @@ function verifyClaimsRegistry(ledger, repoRoot) {
   const claimMap = new Map();
   const verifiedLiveClaimIds = new Set();
   const anchorCache = new Map();
+  const readBudget = { files: 0, bytes: 0 };
 
   for (let idx = 0; idx < claims.length; idx += 1) {
     const entry = claims[idx];
@@ -679,7 +734,7 @@ function verifyClaimsRegistry(ledger, repoRoot) {
       staleEvidence.push(issue);
     } else {
       for (const cit of citations) {
-        const res = verifyEvidenceCitation(cit, repoRoot, anchorCache);
+        const res = verifyEvidenceCitation(cit, repoRoot, anchorCache, readBudget);
         if (res.exists) {
           verifiedArtifacts.push({ citation: res.citation, kind: res.kind });
         } else {
@@ -800,22 +855,59 @@ function verifyClaimsRegistry(ledger, repoRoot) {
  * Prepare scannable copy text preserving exact line/column positions while masking
  * fenced code blocks, inline code spans, HTML tags/attributes, and Markdown link URLs.
  */
+function maskMarkdownLinkDestinationsLinear(text) {
+  const src = String(text || '');
+  if (!src.includes('](')) return src;
+  let out = '';
+  let pos = 0;
+  const len = src.length;
+  while (pos < len) {
+    const start = src.indexOf('](', pos);
+    if (start === -1) {
+      out += src.slice(pos);
+      break;
+    }
+    const nl = src.indexOf('\n', start + 2);
+    const close = src.indexOf(')', start + 2);
+    if (close !== -1 && (nl === -1 || close < nl)) {
+      out += src.slice(pos, start + 2) + ' '.repeat(close - (start + 2)) + ')';
+      pos = close + 1;
+    } else {
+      // No `)` on this line -> jump to end of line to keep strictly O(N)
+      const jumpTo = nl === -1 ? len : nl + 1;
+      out += src.slice(pos, jumpTo);
+      pos = jumpTo;
+    }
+  }
+  return out;
+}
+
 function prepareScannableCopy(rawText, format) {
   let masked = maskNonProseBlocks(rawText, format);
 
   if (format === 'html') {
-    masked = masked
-      .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, maskSpanPreservingNewlines)
-      .replace(/<[^>]+>/g, maskSpanPreservingNewlines);
+    const lower = masked.toLowerCase();
+    const headStart = lower.indexOf('<head');
+    if (headStart !== -1) {
+      const headClose = lower.indexOf('</head>', headStart);
+      if (headClose !== -1) {
+        masked =
+          masked.slice(0, headStart) +
+          maskSpanPreservingNewlines(masked.slice(headStart, headClose + 7)) +
+          masked.slice(headClose + 7);
+      }
+    }
+    masked = masked.replace(/<[^<>]+>/g, maskSpanPreservingNewlines);
     return masked;
   }
 
   // Markdown: mask inline code spans (`...`), HTML tags (<...>), URLs, and link destinations
   masked = masked
     .replace(/`[^`\n]+`/g, maskSpanPreservingNewlines)
-    .replace(/<[^>]+>/g, maskSpanPreservingNewlines)
-    .replace(/\]\(([^)\n]+)\)/g, (full, urlPart) => `](${' '.repeat(urlPart.length)})`)
-    .replace(/^[ \t]*\[[^\]]+\]:[ \t]+\S+.*$/gm, maskSpanPreservingNewlines)
+    .replace(/<[^<>]+>/g, maskSpanPreservingNewlines);
+  masked = maskMarkdownLinkDestinationsLinear(masked);
+  masked = masked
+    .replace(/^[ \t]*\[[^\[\]]+\]:[ \t]+\S+.*$/gm, maskSpanPreservingNewlines)
     .replace(/https?:\/\/[^\s)>"']+/gi, maskSpanPreservingNewlines);
 
   return masked;
@@ -859,10 +951,19 @@ function buildHtmlRowLineRanges(rawLines) {
 }
 
 const NEW_BLOCK_OR_ITEM_RE =
-  /^\s*(?:\||#{1,6}\s|(?:[-*+]|\d+\.)\s+|\[\^[^\]]+\]:|<(?:tr|li|p|h[1-6]|div|section|article|table|thead|tbody|blockquote)\b)/i;
+  /^[ \t]*(?:\||#{1,6}[ \t]|(?:[-*+]|\d+\.)[ \t]+|\[\^[^\[\]]+\]:|<(?:tr|li|p|h[1-6]|div|section|article|table|thead|tbody|blockquote)\b)/i;
 const EXPLICIT_CITATION_CONT_RE =
-  /^\s*(?:\(?CLM-\d{1,6}\b|\[\^[^\]]+\]|backed\s+by\s+CLM-|evidence\s*:|source\s*:)/i;
-const COMPLETED_LINE_END_RE = /(?:[.!?][)"'\]*]*\s*$|<\/(?:p|li|tr|td|th|h[1-6]|div)>\s*$)/i;
+  /^[ \t]*(?:\(?CLM-\d{1,6}\b|\[\^[^\[\]]+\]|backed\s+by\s+CLM-|evidence\s*:|source\s*:)/i;
+const CLOSING_HTML_BLOCK_END_RE = /<\/(?:p|li|tr|td|th|h[1-6]|div)>$/i;
+
+function isCompletedLineEnd(line) {
+  const trimmed = String(line || '').trimEnd();
+  if (!trimmed) return false;
+  if (CLOSING_HTML_BLOCK_END_RE.test(trimmed)) return true;
+  let i = trimmed.length - 1;
+  while (i >= 0 && ')"\'\]*'.includes(trimmed[i])) i -= 1;
+  return i >= 0 && (trimmed[i] === '.' || trimmed[i] === '!' || trimmed[i] === '?');
+}
 
 function findCitedClaimIdsNearLine(rawLines, lineNumber, footnoteMap, htmlRowRanges = null) {
   const idx = Math.max(0, lineNumber - 1);
@@ -886,7 +987,7 @@ function findCitedClaimIdsNearLine(rawLines, lineNumber, footnoteMap, htmlRowRan
       const nextTrimmed = nextLine.trim();
       if (nextTrimmed !== '' && !NEW_BLOCK_OR_ITEM_RE.test(nextLine)) {
         const isExplicitCont = EXPLICIT_CITATION_CONT_RE.test(nextLine);
-        const currentEnded = COMPLETED_LINE_END_RE.test(currentLine);
+        const currentEnded = isCompletedLineEnd(currentLine);
         if (isExplicitCont || !currentEnded) {
           windowLines.push(nextLine);
         }
@@ -903,7 +1004,7 @@ function findCitedClaimIdsNearLine(rawLines, lineNumber, footnoteMap, htmlRowRan
   }
 
   // Also resolve Markdown footnote citations like [^fn1] within the scoped lines
-  const fnRe = /\[\^([^\]]+)\]/g;
+  const fnRe = /\[\^([^\[\]]+)\]/g;
   let fm;
   while ((fm = fnRe.exec(combined)) !== null) {
     const mapped = footnoteMap.get(fm[1].trim());
@@ -1053,15 +1154,14 @@ function scanCopyAssertions(rawText, format, claimsAudit, options = {}) {
     }
   }
 
-  // Sort by start offset, prefer longer span on identical start, deduplicate overlapping spans
+  // Sort by start offset, prefer longer span on identical start, deduplicate overlapping spans in O(K)
   candidates.sort((a, b) => a.start - b.start || b.end - a.end);
   const deduped = [];
+  let lastEnd = -1;
   for (const cand of candidates) {
-    const overlaps = deduped.some(
-      (prev) => cand.start < prev.end && cand.end > prev.start
-    );
-    if (!overlaps) {
+    if (cand.start >= lastEnd) {
       deduped.push(cand);
+      lastEnd = cand.end;
     }
   }
 

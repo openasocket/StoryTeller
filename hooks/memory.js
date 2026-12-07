@@ -14,6 +14,11 @@
 const fs = require('fs');
 const path = require('path');
 const { crewConfigDir, writeAtomic } = require('./lib');
+const {
+  DEFAULT_MAX_CONFIG_BYTES,
+  readRegularFileBounded,
+  appendFileNoFollow,
+} = require('../lib/fs-safe');
 
 const PERSONA_ID = 'storyteller';
 const MAX_JSONL_BYTES = 4096;
@@ -61,10 +66,46 @@ const GRPO_OUTCOME_DELTAS = {
   funnel_miss: -1.5,
 };
 
+const PEM_MARKER_LINEAR_RE =
+  /(-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----)|(-----END [A-Z0-9 ]{0,32}PRIVATE KEY-----)/g;
+
+function redactPemInMemoryText(text) {
+  const src = String(text || '');
+  if (!src.includes('PRIVATE KEY')) return src;
+  const re = new RegExp(PEM_MARKER_LINEAR_RE.source, 'g');
+  const out = [];
+  let cursor = 0;
+  let inBlock = false;
+  let blockStart = -1;
+  let matched = false;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    if (m[1]) {
+      if (!inBlock) {
+        inBlock = true;
+        blockStart = m.index;
+      }
+    } else if (m[2] && inBlock) {
+      out.push(src.slice(cursor, blockStart), '[redacted]');
+      cursor = m.index + m[0].length;
+      inBlock = false;
+      blockStart = -1;
+      matched = true;
+    }
+  }
+  if (inBlock) {
+    const tail = src.slice(cursor);
+    out.push(tail.replace(/-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----/g, '[redacted]'));
+    cursor = src.length;
+    matched = true;
+  }
+  if (!matched) return src;
+  if (cursor < src.length) out.push(src.slice(cursor));
+  return out.join('');
+}
+
 // Strictly scrubs secrets, API keys, URLs, IPv4, emails, internal hostnames, and local paths.
 const SENSITIVE_SCRUB_PATTERNS = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g,
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
   /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
@@ -75,9 +116,9 @@ const SENSITIVE_SCRUB_PATTERNS = [
   /\bnpm_[A-Za-z0-9]{20,}\b/g,
   /\bAIza[0-9A-Za-z_-]{35}\b/g,
   /\bhttps?:\/\/[^\s"'<>]+/gi,
-  /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+  /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b/g,
   /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/g,
-  /\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:internal|corp|local|lan|amazonaws\.com|rds\.amazonaws\.com|svc\.cluster\.local)\b/gi,
+  /(?<![A-Za-z0-9._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:internal|corp|local|lan|amazonaws\.com|rds\.amazonaws\.com|svc\.cluster\.local)\b/gi,
   /(?:^|[\s"'(=])(?:\/Users\/|\/home\/|\/private\/(?:var|tmp|etc)\/|\/var\/folders\/)[^\s"'<>)]+/g,
   /\b[A-Za-z]:\\(?:Users|Windows|Program Files|Temp|Documents)[^\s"'<>)]*/gi,
 ];
@@ -127,7 +168,8 @@ function detectRegulatedMarker(text) {
 
 function scrubMemoryText(text, { preserveNewlines = false } = {}) {
   let out = String(text == null ? '' : text);
-  out = out.replace(/<\/?untrusted_(?:external_human|event|cross_effort)_data\b[^>]*>/gi, '');
+  out = out.replace(/<\/?untrusted_(?:external_human|event|cross_effort)_data\b[^<>]*>/gi, '');
+  out = redactPemInMemoryText(out);
   for (const pattern of SENSITIVE_SCRUB_PATTERNS) {
     pattern.lastIndex = 0;
     out = out.replace(pattern, (match) => (/^[\s"'(=]/.test(match) ? `${match[0]}[redacted]` : '[redacted]'));
@@ -149,7 +191,8 @@ function sanitizeTags(tags) {
     const clean = scrubMemoryText(String(raw || ''))
       .toLowerCase()
       .replace(/[^a-z0-9._:-]+/g, '-')
-      .replace(/^-+|-+$/g, '')
+      .replace(/^-+/, '')
+      .replace(/(?<!-)-+$/, '')
       .slice(0, 48);
     if (clean && !seen.has(clean)) {
       seen.add(clean);
@@ -379,7 +422,7 @@ function appendJsonlLineSafe(filePath, line) {
     throw new Error(`JSONL line (${byteLen} bytes) violates strict < ${MAX_JSONL_BYTES}-byte limit`);
   }
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  fs.appendFileSync(filePath, withLf, { encoding: 'utf8', mode: 0o600 });
+  appendFileNoFollow(filePath, withLf, 'memory JSONL file', 0o600);
 }
 
 function writeJsonlFileAtomic(filePath, records) {
@@ -392,7 +435,7 @@ function readJsonlFile(filePath, targetEnclave = 'commercial') {
   if (!fs.existsSync(filePath)) return [];
   let raw = '';
   try {
-    raw = fs.readFileSync(filePath, 'utf8');
+    raw = readRegularFileBounded(filePath, DEFAULT_MAX_CONFIG_BYTES, 'memory JSONL file');
   } catch {
     return [];
   }
@@ -536,7 +579,7 @@ function evictToCap(records, cap) {
 
 function parseLearnedSkillMd(rawText, slug, filePath) {
   const normalized = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const match = normalized.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+  const match = normalized.match(/^---\n([\s\S]{0,16384}?)\n---\n?([\s\S]*)$/);
   const meta = {};
   let body = normalized.trim();
   if (match) {
@@ -608,7 +651,7 @@ function readLearnedSkills(options = {}) {
     if (!SAFE_SLUG_RE.test(slug)) continue;
     const fp = path.join(paths.learnedSkillsDir, name);
     try {
-      const raw = fs.readFileSync(fp, 'utf8');
+      const raw = readRegularFileBounded(fp, DEFAULT_MAX_CONFIG_BYTES, 'learned skill');
       const parsed = parseLearnedSkillMd(raw, slug, fp);
       if (assertCompartmentSafe(parsed.scope, paths.enclave, raw) !== null) continue;
       skills.push(parsed);
@@ -717,7 +760,7 @@ function readTeamCanon(options = {}) {
   };
   if (!fs.existsSync(paths.canonTruthFile)) return empty;
   try {
-    const raw = fs.readFileSync(paths.canonTruthFile, 'utf8');
+    const raw = readRegularFileBounded(paths.canonTruthFile, DEFAULT_MAX_CONFIG_BYTES, 'team canon');
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return empty;
     const compErr = assertCompartmentSafe(parsed.enclave || parsed.scope || paths.enclave, paths.enclave, raw);

@@ -348,7 +348,7 @@ function removeFencedRuleBlock(content) {
   const endIdx = content.indexOf(RULE_END_MARKER, startIdx);
   if (endIdx === -1) return content;
 
-  const before = content.slice(0, startIdx).replace(/\n+$/, '');
+  const before = content.slice(0, startIdx).replace(/(?<!\n)\n+$/, '');
   const after = content.slice(endIdx + RULE_END_MARKER.length).replace(/^\n+/, '');
 
   if (!before && !after) return '';
@@ -371,7 +371,7 @@ function upsertFencedRuleBlock(content) {
   if (!content.trim()) {
     return `${ANTIGRAVITY_1X_RULE_BLOCK}\n`;
   }
-  return `${content.replace(/\n+$/, '')}\n\n${ANTIGRAVITY_1X_RULE_BLOCK}\n`;
+  return `${content.replace(/(?<!\n)\n+$/, '')}\n\n${ANTIGRAVITY_1X_RULE_BLOCK}\n`;
 }
 
 /**

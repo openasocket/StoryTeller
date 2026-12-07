@@ -28,6 +28,7 @@ const {
 const {
   scrubSecretsInString,
   truncateUtf8String,
+  redactPemBlocksLinear,
 } = require('../engine/datasets');
 const { resolveLocalTarget } = require('../engine/cli-runner');
 const {
@@ -45,10 +46,6 @@ const MAX_DIFF_INPUT_BYTES = 2 * 1024 * 1024; // 2 MiB bounded local snapshot re
 const MAX_STDERR_BYTES = 1024;
 const CONTROL_CHAR_RE = /[\r\n\0]/;
 
-const PEM_PRIVATE_KEY_BLOCK_RE =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi;
-const ORPHAN_PEM_END_RE = /-----END [A-Z0-9 ]*PRIVATE KEY-----/gi;
-
 const EXTRA_CLI_SECRET_PATTERNS = Object.freeze([
   /\bya29\.[A-Za-z0-9._-]{16,}\b/g,
   /\bph[xc]_[A-Za-z0-9_-]{20,}\b/g,
@@ -63,11 +60,10 @@ function createCliError(message, exitCode = 2) {
 }
 
 function scrubCliText(raw) {
-  let out = String(raw || '');
-  PEM_PRIVATE_KEY_BLOCK_RE.lastIndex = 0;
-  out = out.replace(PEM_PRIVATE_KEY_BLOCK_RE, '[REDACTED_SECRET]');
-  ORPHAN_PEM_END_RE.lastIndex = 0;
-  out = out.replace(ORPHAN_PEM_END_RE, '[REDACTED_SECRET]');
+  let out = redactPemBlocksLinear(String(raw || ''), {
+    replacement: '[REDACTED_SECRET]',
+    redactUnclosedToEnd: true,
+  }).text;
   for (const re of EXTRA_CLI_SECRET_PATTERNS) {
     re.lastIndex = 0;
     out = out.replace(re, '[REDACTED_SECRET]');
@@ -227,6 +223,36 @@ function usageText() {
   ].join('\n');
 }
 
+function trimArrayFieldToFit(copy, field, truncatedField, totalField, maxBytes) {
+  if (!Array.isArray(copy[field]) || copy[field].length === 0 || byteLengthJson(copy) <= maxBytes) {
+    return;
+  }
+  const items = copy[field];
+  const total = items.length;
+  copy[truncatedField] = true;
+  copy[totalField] = total;
+
+  // Check if even 0 items exceeds maxBytes
+  copy[field] = [];
+  if (byteLengthJson(copy) > maxBytes) {
+    return;
+  }
+
+  // O(log N) binary search for maximum prefix of items that fits within maxBytes
+  let lo = 0;
+  let hi = items.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    copy[field] = items.slice(0, mid);
+    if (byteLengthJson(copy) <= maxBytes) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  copy[field] = items.slice(0, lo);
+}
+
 function compactGenericPayload(payload, maxBytes = MAX_OUTPUT_BYTES - 1) {
   const copy = scrubPayloadFields(payload);
   if (byteLengthJson(copy) <= maxBytes) {
@@ -234,22 +260,12 @@ function compactGenericPayload(payload, maxBytes = MAX_OUTPUT_BYTES - 1) {
   }
 
   if (Array.isArray(copy.errors)) {
-    const totalErrors = copy.errors.length;
     copy.errors = copy.errors.map((e) => truncateUtf8String(scrubCliText(e), 200));
-    while (copy.errors.length > 0 && byteLengthJson(copy) > maxBytes) {
-      copy.errors.pop();
-      copy.errorsTruncated = true;
-      copy.totalErrors = totalErrors;
-    }
+    trimArrayFieldToFit(copy, 'errors', 'errorsTruncated', 'totalErrors', maxBytes);
   }
   if (Array.isArray(copy.warnings)) {
-    const totalWarnings = copy.warnings.length;
     copy.warnings = copy.warnings.map((w) => truncateUtf8String(scrubCliText(w), 160));
-    while (copy.warnings.length > 0 && byteLengthJson(copy) > maxBytes) {
-      copy.warnings.pop();
-      copy.warningsTruncated = true;
-      copy.totalWarnings = totalWarnings;
-    }
+    trimArrayFieldToFit(copy, 'warnings', 'warningsTruncated', 'totalWarnings', maxBytes);
   }
   if (Array.isArray(copy.connectors)) {
     for (const c of copy.connectors) {

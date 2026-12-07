@@ -71,8 +71,67 @@ const SCRUBBED_ENV_KEYS = Object.freeze([
   'GIT_CONFIG_COUNT',
 ]);
 
+const PEM_MARKER_RE =
+  /(-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----)|(-----END [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----)/gi;
+
+function redactPemBlocksLinear(
+  text,
+  { replacement = '[REDACTED_SECRET]', redactUnclosedToEnd = true } = {}
+) {
+  const src = String(text || '');
+  if (!src.includes('PRIVATE KEY') && !src.toUpperCase().includes('PRIVATE KEY')) {
+    return { text: src, redactedCount: 0 };
+  }
+  const re = new RegExp(PEM_MARKER_RE.source, 'gi');
+  const out = [];
+  let cursor = 0;
+  let inBlock = false;
+  let blockStart = -1;
+  let count = 0;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    if (m[1]) {
+      if (!inBlock) {
+        inBlock = true;
+        blockStart = m.index;
+      }
+    } else if (m[2]) {
+      if (inBlock) {
+        out.push(src.slice(cursor, blockStart), replacement);
+        cursor = m.index + m[0].length;
+        inBlock = false;
+        blockStart = -1;
+        count += 1;
+      } else {
+        out.push(src.slice(cursor, m.index), replacement);
+        cursor = m.index + m[0].length;
+        count += 1;
+      }
+    }
+  }
+  if (inBlock) {
+    if (redactUnclosedToEnd) {
+      out.push(src.slice(cursor, blockStart), replacement);
+      cursor = src.length;
+      count += 1;
+    } else {
+      const tail = src.slice(cursor);
+      const beginOnly = /-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY(?: BLOCK)?-----/gi;
+      out.push(
+        tail.replace(beginOnly, () => {
+          count += 1;
+          return replacement;
+        })
+      );
+      cursor = src.length;
+    }
+  }
+  if (count === 0) return { text: src, redactedCount: 0 };
+  if (cursor < src.length) out.push(src.slice(cursor));
+  return { text: out.join(''), redactedCount: count };
+}
+
 const SECRET_REDACT_PATTERNS = [
-  /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----|$)/g,
   /\b(?:AKIA|ASIA)(?![A-Z0-9]*EXAMPLE)[A-Z0-9]{16}\b/g,
   /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
@@ -86,7 +145,7 @@ const SECRET_REDACT_PATTERNS = [
 const GENERIC_SECRET_GLOBAL_RE =
   /(\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\b\s*[:=]\s*["'`])([^"'`\s]{12,})(["'`])/gi;
 const PLACEHOLDER_RE =
-  /(example|changeme|change_me|dummy|placeholder|your[_-]|xxxx|\*\*\*\*|<[^>]+>|\$\{|process\.env|os\.environ|getenv|test|fake|redacted)/i;
+  /(example|changeme|change_me|dummy|placeholder|your[_-]|xxxx|\*\*\*\*|<[^<>]+>|\$\{|process\.env|os\.environ|getenv|test|fake|redacted)/i;
 
 /**
  * Compact minimal built-in fallback core (`<= 4 KiB` serialized JSON) so StoryTeller
@@ -330,8 +389,12 @@ function verifySha256(rawContent, expectedHash, label) {
 
 function scrubSecretsInString(text) {
   const input = String(text);
-  let out = input;
-  let count = 0;
+  const pemRes = redactPemBlocksLinear(input, {
+    replacement: '[REDACTED_SECRET]',
+    redactUnclosedToEnd: true,
+  });
+  let out = pemRes.text;
+  let count = pemRes.redactedCount;
 
   for (const re of SECRET_REDACT_PATTERNS) {
     re.lastIndex = 0;
@@ -356,31 +419,57 @@ function scrubSecretsInString(text) {
   return { text: out, redactedCount: count };
 }
 
+const MAX_WALK_DEPTH = 64;
+const MAX_WALK_NODES = 50000;
+
 function scrubSecretsInValue(value) {
   let totalRedacted = 0;
+  let visitedNodes = 0;
+  const activeStack = new WeakSet();
 
-  function walk(node) {
+  function walk(node, depth) {
+    visitedNodes += 1;
+    if (visitedNodes > MAX_WALK_NODES) {
+      return '[TRUNCATED_MAX_NODES]';
+    }
     if (typeof node === 'string') {
       const res = scrubSecretsInString(node);
       totalRedacted += res.redactedCount;
       return res.text;
     }
-    if (Array.isArray(node)) {
-      return node.map((item) => walk(item));
+    if (!node || typeof node !== 'object') {
+      return node;
     }
-    if (node && typeof node === 'object') {
+    if (depth >= MAX_WALK_DEPTH) {
+      return '[TRUNCATED_MAX_DEPTH]';
+    }
+    if (activeStack.has(node)) {
+      return '[Circular]';
+    }
+    activeStack.add(node);
+    try {
+      if (Array.isArray(node)) {
+        const outArr = [];
+        for (let i = 0; i < node.length; i += 1) {
+          if (visitedNodes > MAX_WALK_NODES) break;
+          outArr.push(walk(node[i], depth + 1));
+        }
+        return outArr;
+      }
       const cleanObj = {};
       for (const [k, v] of Object.entries(node)) {
+        if (visitedNodes > MAX_WALK_NODES) break;
         const keyRes = scrubSecretsInString(k);
         totalRedacted += keyRes.redactedCount;
-        cleanObj[keyRes.text] = walk(v);
+        cleanObj[keyRes.text] = walk(v, depth + 1);
       }
       return cleanObj;
+    } finally {
+      activeStack.delete(node);
     }
-    return node;
   }
 
-  return { value: walk(value), redactedCount: totalRedacted };
+  return { value: walk(value, 0), redactedCount: totalRedacted };
 }
 
 function loadFromOfflineDir(id, env) {
@@ -1077,6 +1166,7 @@ module.exports = {
   scrubChildEnv,
   scrubSecretsInString,
   scrubSecretsInValue,
+  redactPemBlocksLinear,
   validateDatasetId,
   resolveDatasetDir,
   verifySha256,

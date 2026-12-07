@@ -57,6 +57,8 @@ const { findExecutableOnPath } = require('../hooks/tooling');
 const MAX_OUTPUT_BYTES = MAX_DATASET_OUTPUT_BYTES; // 8192
 const MAX_TARGET_BYTES = 2 * 1024 * 1024;
 const MAX_META_FILE_BYTES = 512 * 1024;
+const MAX_LINKED_FILES = 128;
+const MAX_TOTAL_LINKED_BYTES = 16 * 1024 * 1024;
 const MAX_FOUNDRY_INPUT_CHARS = 64 * 1024;
 const FOUNDRY_TIMEOUT_MS = 5000;
 const LYCHEE_TIMEOUT_MS = 10000;
@@ -297,15 +299,122 @@ function maskSpanPreservingNewlines(segment) {
 }
 
 /**
+ * O(N) HTML comment replacer using `indexOf` (avoids O(N^2) backtracking on repeated unclosed `<!--`).
+ */
+function replaceHtmlCommentsLinear(rawText, replacer) {
+  const src = String(rawText || '');
+  if (!src.includes('<!--')) return src;
+  let out = '';
+  let pos = 0;
+  const len = src.length;
+  while (pos < len) {
+    const start = src.indexOf('<!--', pos);
+    if (start === -1) {
+      out += src.slice(pos);
+      break;
+    }
+    const end = src.indexOf('-->', start + 4);
+    if (end === -1) {
+      out += src.slice(pos);
+      break;
+    }
+    out += src.slice(pos, start);
+    const segment = src.slice(start, end + 3);
+    out += typeof replacer === 'function' ? replacer(segment) : String(replacer);
+    pos = end + 3;
+  }
+  return out;
+}
+
+/**
+ * O(N) HTML tag-block scanner using `indexOf` (avoids O(N^2) backtracking on repeated unclosed tags
+ * like `<script><script>...` or `<h1><h1>...`).
+ */
+function scanHtmlTagBlocksLinear(rawText, tagNames) {
+  const src = String(rawText || '');
+  const lower = src.toLowerCase();
+  const tagSet = new Set(tagNames.map((t) => String(t).toLowerCase()));
+  const blocks = [];
+  const len = src.length;
+  let i = 0;
+
+  while (i < len) {
+    const lt = lower.indexOf('<', i);
+    if (lt === -1) break;
+    let p = lt + 1;
+    while (p < len && /[a-z0-9]/.test(lower[p])) p += 1;
+    const tag = lower.slice(lt + 1, p);
+    if (!tagSet.has(tag) || (p < len && !/[\s/>]/.test(lower[p]))) {
+      i = lt + 1;
+      continue;
+    }
+    const gt = lower.indexOf('>', p);
+    if (gt === -1) break;
+    const closeNeedle = `</${tag}`;
+    let searchClose = gt + 1;
+    let closeStart = -1;
+    let closeEnd = -1;
+    while (searchClose < len) {
+      const cIdx = lower.indexOf(closeNeedle, searchClose);
+      if (cIdx === -1) break;
+      let cp = cIdx + closeNeedle.length;
+      while (cp < len && /[ \t\r\n]/.test(lower[cp])) cp += 1;
+      if (cp < len && lower[cp] === '>') {
+        closeStart = cIdx;
+        closeEnd = cp + 1;
+        break;
+      }
+      searchClose = cIdx + closeNeedle.length;
+    }
+    if (closeStart === -1) {
+      // No closing tag for this tag name anywhere in remaining text; remove from set to keep O(N)
+      tagSet.delete(tag);
+      if (tagSet.size === 0) break;
+      i = gt + 1;
+      continue;
+    }
+    blocks.push({
+      tag,
+      start: lt,
+      end: closeEnd,
+      attrText: src.slice(p, gt),
+      inner: src.slice(gt + 1, closeStart),
+    });
+    i = closeEnd;
+  }
+
+  return blocks;
+}
+
+function replaceHtmlTagBlocksLinear(rawText, tagNames, replacer) {
+  const src = String(rawText || '');
+  const blocks = scanHtmlTagBlocksLinear(src, tagNames);
+  if (blocks.length === 0) return src;
+  let out = '';
+  let pos = 0;
+  for (const blk of blocks) {
+    out += src.slice(pos, blk.start);
+    const segment = src.slice(blk.start, blk.end);
+    out += typeof replacer === 'function' ? replacer(segment, blk) : String(replacer);
+    pos = blk.end;
+  }
+  out += src.slice(pos);
+  return out;
+}
+
+/**
  * Replaces fenced code blocks (Markdown) or script/style/comment/svg blocks (HTML)
  * with same-length spaces while preserving newlines so line/column offsets remain exact.
  */
 function maskNonProseBlocks(rawText, format) {
   const src = String(rawText || '');
   if (format === 'html') {
-    return src
-      .replace(/<!--[\s\S]*?-->/g, maskSpanPreservingNewlines)
-      .replace(/<(script|style|noscript|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, maskSpanPreservingNewlines);
+    const noComments = replaceHtmlCommentsLinear(src, maskSpanPreservingNewlines);
+    return replaceHtmlTagBlocksLinear(
+      noComments,
+      ['script', 'style', 'noscript', 'svg'],
+      maskSpanPreservingNewlines
+    );
   }
 
   // Markdown: mask fenced code blocks (``` or ~~~) and HTML comments/scripts
@@ -330,10 +439,8 @@ function maskNonProseBlocks(rawText, format) {
     return ' '.repeat(line.length);
   });
 
-  return maskedLines
-    .join('\n')
-    .replace(/<!--[\s\S]*?-->/g, maskSpanPreservingNewlines)
-    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, maskSpanPreservingNewlines);
+  const noComments = replaceHtmlCommentsLinear(maskedLines.join('\n'), maskSpanPreservingNewlines);
+  return replaceHtmlTagBlocksLinear(noComments, ['script', 'style'], maskSpanPreservingNewlines);
 }
 
 function stripTagsToText(htmlFragment) {
@@ -341,7 +448,7 @@ function stripTagsToText(htmlFragment) {
     String(htmlFragment || '')
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<\/(?:p|div|li|tr|h[1-6]|section|article|header|footer|blockquote)>/gi, '\n')
-      .replace(/<[^>]+>/g, ' ')
+      .replace(/<[^<>]+>/g, ' ')
   );
 }
 
@@ -351,7 +458,7 @@ function stripTagsToText(htmlFragment) {
 function extractPlainProse(rawText, format, preMasked = null) {
   const masked = typeof preMasked === 'string' ? preMasked : maskNonProseBlocks(rawText, format);
   if (format === 'html') {
-    const withoutHead = masked.replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, ' ');
+    const withoutHead = replaceHtmlTagBlocksLinear(masked, ['head'], ' ');
     return stripTagsToText(withoutHead)
       .replace(/[ \t]+/g, ' ')
       .replace(/\n{3,}/g, '\n\n')
@@ -361,15 +468,15 @@ function extractPlainProse(rawText, format, preMasked = null) {
   // Markdown prose cleanup
   let text = masked
     // Remove HTML picture/img/source/br tags while keeping inner text of other tags
-    .replace(/<(?:picture|img|source)\b[^>]*\/?>/gi, ' ')
+    .replace(/<(?:picture|img|source)\b[^<>]*>/gi, ' ')
     .replace(/<\/picture>/gi, ' ')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(?:p|div|li|tr|h[1-6])>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    // Images & links
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^[ \t]*\[[^\]]+\]:[ \t]+\S+.*$/gm, '')
+    .replace(/<[^<>]+>/g, ' ')
+    // Images & links (strictly O(N): forbid nested `[` inside label and `(` inside target)
+    .replace(/!\[([^\[\]]*)\]\([^()\n]*\)/g, ' ')
+    .replace(/\[([^\[\]]+)\]\([^()\n]*\)/g, '$1')
+    .replace(/^[ \t]*\[[^\[\]]+\]:[ \t]+\S+.*$/gm, '')
     // Table separator rows & horizontal rules (horizontal whitespace only to prevent quadratic backtracking)
     .replace(/^[ \t]*(?:\|[ \t]*)?:?-{1,}:?[ \t]*(?:\|[ \t]*:?-{1,}:?[ \t]*)+\|?[ \t]*$/gm, '')
     .replace(/^[ \t]*(?:[-*_][ \t]*){3,}$/gm, '')
@@ -897,9 +1004,9 @@ function auditSocialMeta(rawText, format) {
     };
   }
 
-  const text = String(rawText || '').replace(/<!--[\s\S]*?-->/g, ' ');
+  const text = replaceHtmlCommentsLinear(String(rawText || ''), ' ');
   const metaMap = new Map();
-  const metaRe = /<meta\b([^>]*)\/?>/gi;
+  const metaRe = /<meta\b([^<>]*)>/gi;
   let m;
   while ((m = metaRe.exec(text)) !== null) {
     const attrs = parseHtmlAttributes(m[1]);
@@ -964,15 +1071,15 @@ function auditSocialMeta(rawText, format) {
 function isValidSchemaContext(ctx, validContexts) {
   const validSet = new Set(
     (Array.isArray(validContexts) ? validContexts : ['https://schema.org', 'http://schema.org']).map(
-      (c) => String(c).toLowerCase().replace(/\/+$/, '')
+      (c) => String(c).toLowerCase().replace(/(?<!\/)\/+$/, '')
     )
   );
   const checkOne = (val) => {
     if (typeof val === 'string') {
-      return validSet.has(val.trim().toLowerCase().replace(/\/+$/, ''));
+      return validSet.has(val.trim().toLowerCase().replace(/(?<!\/)\/+$/, ''));
     }
     if (val && typeof val === 'object' && !Array.isArray(val) && typeof val['@vocab'] === 'string') {
-      return validSet.has(val['@vocab'].trim().toLowerCase().replace(/\/+$/, ''));
+      return validSet.has(val['@vocab'].trim().toLowerCase().replace(/(?<!\/)\/+$/, ''));
     }
     return false;
   };
@@ -1021,7 +1128,7 @@ function maskMarkdownFencedOnly(rawText) {
  */
 function auditJsonLd(rawText, schemaVocab, format = 'html') {
   const baseText = format === 'markdown' ? maskMarkdownFencedOnly(rawText) : String(rawText || '');
-  const text = baseText.replace(/<!--[\s\S]*?-->/g, maskSpanPreservingNewlines);
+  const text = replaceHtmlCommentsLinear(baseText, maskSpanPreservingNewlines);
   const lineStarts = createLineIndex(text);
   const validContexts =
     schemaVocab && Array.isArray(schemaVocab.validContexts)
@@ -1034,20 +1141,19 @@ function auditJsonLd(rawText, schemaVocab, format = 'html') {
     typesLowerMap.set(name.toLowerCase(), { name, spec });
   }
 
-  const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+  const scriptBlocks = scanHtmlTagBlocksLinear(text, ['script']);
   const blocks = [];
   const errors = [];
   const warnings = [];
   let blockIndex = 0;
-  let m;
 
-  while ((m = scriptRe.exec(text)) !== null) {
-    const attrs = parseHtmlAttributes(m[1]);
+  for (const sb of scriptBlocks) {
+    const attrs = parseHtmlAttributes(sb.attrText);
     const typeAttr = String(attrs.type || '').toLowerCase().split(';')[0].trim();
     if (typeAttr !== 'application/ld+json') continue;
 
-    const loc = lineAndColAt(text, m.index, lineStarts);
-    const rawJson = m[2].trim();
+    const loc = lineAndColAt(text, sb.start, lineStarts);
+    const rawJson = sb.inner.trim();
     const blockEntry = {
       index: blockIndex,
       line: loc.line,
@@ -1224,9 +1330,9 @@ function auditJsonLd(rawText, schemaVocab, format = 'html') {
 function slugifyHeading(rawHeadingText) {
   const plain = decodeHtmlEntities(
     String(rawHeadingText || '')
-      .replace(/<[^>]+>/g, '')
-      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/<[^<>]+>/g, '')
+      .replace(/!\[([^\[\]]*)\]\([^()\n]*\)/g, '$1')
+      .replace(/\[([^\[\]]+)\]\([^()\n]*\)/g, '$1')
       .replace(/[`*_~]/g, '')
   )
     .trim()
@@ -1240,12 +1346,24 @@ function slugifyHeading(rawHeadingText) {
 function cleanHeadingText(raw) {
   return decodeHtmlEntities(
     String(raw || '')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/<[^<>]+>/g, ' ')
+      .replace(/!\[([^\[\]]*)\]\([^()\n]*\)/g, '$1')
+      .replace(/\[([^\[\]]+)\]\([^()\n]*\)/g, '$1')
       .replace(/[`*_~]/g, '')
       .replace(/\s+/g, ' ')
   ).trim();
+}
+
+function stripTrailingAtxHashes(text) {
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t')) end -= 1;
+  let hashStart = end;
+  while (hashStart > 0 && text[hashStart - 1] === '#') hashStart -= 1;
+  if (hashStart < end && (hashStart === 0 || text[hashStart - 1] === ' ' || text[hashStart - 1] === '\t')) {
+    end = hashStart;
+    while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t')) end -= 1;
+  }
+  return text.slice(0, end);
 }
 
 /**
@@ -1257,15 +1375,13 @@ function auditHeadings(rawText, format, preMasked = null) {
 
   if (format === 'html') {
     const lineStarts = createLineIndex(masked);
-    const re = /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi;
-    let m;
-    while ((m = re.exec(masked)) !== null) {
-      const loc = lineAndColAt(masked, m.index, lineStarts);
+    for (const blk of scanHtmlTagBlocksLinear(masked, ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])) {
+      const loc = lineAndColAt(masked, blk.start, lineStarts);
       headings.push({
-        level: Number(m[1]),
-        text: cleanHeadingText(m[2]),
+        level: Number(blk.tag[1]),
+        text: cleanHeadingText(blk.inner),
         line: loc.line,
-        offset: m.index,
+        offset: blk.start,
       });
     }
   } else {
@@ -1275,11 +1391,12 @@ function auditHeadings(rawText, format, preMasked = null) {
       const line = lines[i];
       const lineNo = i + 1;
 
-      const atx = line.match(/^\s{0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*#*[ \t]*$/);
-      if (atx && (line.trim().length === atx[1].length || /^\s{0,3}#{1,6}[ \t]/.test(line))) {
+      const atxPrefix = line.match(/^[ \t]{0,3}(#{1,6})(?:[ \t]+|$)/);
+      if (atxPrefix) {
+        const rest = stripTrailingAtxHashes(line.slice(atxPrefix[0].length));
         headings.push({
-          level: atx[1].length,
-          text: cleanHeadingText(atx[2] || ''),
+          level: atxPrefix[1].length,
+          text: cleanHeadingText(rest),
           line: lineNo,
           offset: charOffset,
         });
@@ -1291,7 +1408,7 @@ function auditHeadings(rawText, format, preMasked = null) {
           !/^[<#>\-*+|`]/.test(trimmed) &&
           !/^---+$/.test(trimmed) &&
           !/^\d+\.\s/.test(trimmed);
-        if (isPlainTextLine && /^\s{0,3}(=+|-+)\s*$/.test(nextLine)) {
+        if (isPlainTextLine && /^[ \t]{0,3}(=+|-+)[ \t]*$/.test(nextLine)) {
           const level = nextLine.trim()[0] === '=' ? 1 : 2;
           headings.push({
             level,
@@ -1303,15 +1420,15 @@ function auditHeadings(rawText, format, preMasked = null) {
       }
 
       // Also detect inline HTML headings inside Markdown (e.g. `<h1 align="center">...</h1>`)
-      const htmlHRe = /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi;
-      let hm;
-      while ((hm = htmlHRe.exec(line)) !== null) {
-        headings.push({
-          level: Number(hm[1]),
-          text: cleanHeadingText(hm[2]),
-          line: lineNo,
-          offset: charOffset + hm.index,
-        });
+      if (line.includes('<')) {
+        for (const blk of scanHtmlTagBlocksLinear(line, ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])) {
+          headings.push({
+            level: Number(blk.tag[1]),
+            text: cleanHeadingText(blk.inner),
+            line: lineNo,
+            offset: charOffset + blk.start,
+          });
+        }
       }
 
       charOffset += line.length + 1;
@@ -1383,15 +1500,17 @@ function collectAnchors(rawText, format, options = {}) {
   const headingAudit = options.headingsAudit || auditHeadings(rawText, format, masked);
 
   for (const h of headingAudit.headings) {
-    let headingText = String(h.text || '');
-    const customIdMatch = headingText.match(/\s*\{#([A-Za-z0-9._:-]+)\}\s*$/);
-    if (customIdMatch) {
-      const customId = customIdMatch[1].trim();
-      if (customId) {
-        anchors.add(customId);
-        anchors.add(customId.toLowerCase());
+    let headingText = String(h.text || '').trimEnd();
+    if (headingText.endsWith('}')) {
+      const openIdx = headingText.lastIndexOf('{#');
+      if (openIdx !== -1) {
+        const candidateId = headingText.slice(openIdx + 2, -1);
+        if (/^[A-Za-z0-9._:-]+$/.test(candidateId)) {
+          anchors.add(candidateId);
+          anchors.add(candidateId.toLowerCase());
+          headingText = headingText.slice(0, openIdx).trimEnd();
+        }
       }
-      headingText = headingText.slice(0, customIdMatch.index).trim();
     }
     const base = slugifyHeading(headingText);
     if (!base) continue;
@@ -1427,7 +1546,7 @@ function normalizeMarkdownHref(rawTarget) {
     return s.slice(1, s.indexOf('>')).trim();
   }
   // Strip optional Markdown link title: `path "title"` or `path 'title'`
-  const spaceIdx = s.search(/\s+["'(]/);
+  const spaceIdx = s.search(/(?<!\s)\s+["'(]/);
   if (spaceIdx !== -1) {
     s = s.slice(0, spaceIdx).trim();
   }
@@ -1445,8 +1564,8 @@ function extractLocalLinks(rawText, format, preMasked = null) {
   const links = [];
 
   if (format === 'markdown') {
-    // Markdown inline links & images: [text](target) and ![alt](target)
-    const mdLinkRe = /!?\[[^\]]*\]\(([^)\n]+)\)/g;
+    // Markdown inline links & images: [text](target) and ![alt](target) (strictly O(N))
+    const mdLinkRe = /!?\[[^\[\]\n]*\]\(([^()\n]+)\)/g;
     let m;
     while ((m = mdLinkRe.exec(masked)) !== null) {
       const href = normalizeMarkdownHref(m[1]);
@@ -1456,7 +1575,7 @@ function extractLocalLinks(rawText, format, preMasked = null) {
     }
 
     // Markdown reference definitions: [id]: target
-    const refDefRe = /^\s{0,3}\[[^\]]+\]:\s*(\S+)/gm;
+    const refDefRe = /^[ \t]{0,3}\[[^\[\]]+\]:[ \t]*(\S+)/gm;
     while ((m = refDefRe.exec(masked)) !== null) {
       const href = normalizeMarkdownHref(m[1]);
       if (!href || isExternalOrSpecialHref(href)) continue;
@@ -1466,7 +1585,7 @@ function extractLocalLinks(rawText, format, preMasked = null) {
   }
 
   // HTML href/src attributes (in both HTML and inline HTML inside Markdown)
-  const attrRe = /<(?:a|img|link|script|source|iframe)\b([^>]*)>/gi;
+  const attrRe = /<(?:a|img|link|script|source|iframe)\b([^<>]*)>/gi;
   let am;
   while ((am = attrRe.exec(masked)) !== null) {
     const attrs = parseHtmlAttributes(am[1]);
@@ -1548,6 +1667,8 @@ function auditLocalLinks(rawText, format, options = {}) {
   const remoteAnchorCache = new Map();
   const statCache = new Map();
   const brokenLinks = [];
+  let linkedFilesRead = 0;
+  let totalLinkedBytesRead = 0;
 
   for (const link of links) {
     const rawHref = link.href;
@@ -1645,14 +1766,16 @@ function auditLocalLinks(rawText, format, options = {}) {
       const ext = path.extname(candidatePath).toLowerCase();
       if (['.md', '.markdown', '.mdx', '.html', '.htm', '.xhtml'].includes(ext)) {
         let anchors = remoteAnchorCache.get(candidatePath);
-        if (!anchors) {
+        if (!anchors && linkedFilesRead < MAX_LINKED_FILES && totalLinkedBytesRead < MAX_TOTAL_LINKED_BYTES) {
           try {
             const targetContent = readRegularFileBounded(
               candidatePath,
-              MAX_TARGET_BYTES,
+              Math.min(MAX_TARGET_BYTES, MAX_TOTAL_LINKED_BYTES - totalLinkedBytesRead),
               `linked target (${rawHref})`,
               rootDir
             );
+            linkedFilesRead += 1;
+            totalLinkedBytesRead += Buffer.byteLength(targetContent, 'utf8');
             anchors = collectAnchors(targetContent, detectFormat(candidatePath, targetContent));
             remoteAnchorCache.set(candidatePath, anchors);
           } catch {
@@ -1700,17 +1823,16 @@ function extractOpeningFold(rawText, format, headings, preMasked = null) {
   const masked = typeof preMasked === 'string' ? preMasked : maskNonProseBlocks(rawText, format);
 
   if (format === 'html') {
-    const bodyMatch = masked.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
-    const body = bodyMatch ? bodyMatch[1] : masked;
-    const h1Match = body.match(/<h1\b[^>]*>[\s\S]*?<\/h1>/i);
-    const afterH1 = h1Match ? body.slice(h1Match.index + h1Match[0].length) : body;
+    const bodyBlocks = scanHtmlTagBlocksLinear(masked, ['body']);
+    const body = bodyBlocks.length > 0 ? bodyBlocks[0].inner : masked;
+    const h1Blocks = scanHtmlTagBlocksLinear(body, ['h1']);
+    const h1Blk = h1Blocks[0] || null;
+    const afterH1 = h1Blk ? body.slice(h1Blk.end) : body;
     const beforeH2 = afterH1.split(/<h2\b/i)[0];
 
     let subheadText = '';
-    const pRe = /<(?:p|div|blockquote)\b[^>]*>([\s\S]*?)<\/(?:p|div|blockquote)>/gi;
-    let pm;
-    while ((pm = pRe.exec(beforeH2)) !== null) {
-      const cleaned = stripTagsToText(pm[1]).replace(/\s+/g, ' ').trim();
+    for (const blk of scanHtmlTagBlocksLinear(beforeH2, ['p', 'div', 'blockquote'])) {
+      const cleaned = stripTagsToText(blk.inner).replace(/\s+/g, ' ').trim();
       if (extractWords(cleaned).length >= 3) {
         subheadText = cleaned;
         break;
@@ -1718,7 +1840,7 @@ function extractOpeningFold(rawText, format, headings, preMasked = null) {
     }
 
     const openingText = stripTagsToText(
-      (h1Match ? h1Match[0] + '\n' : '') + beforeH2
+      (h1Blk ? body.slice(h1Blk.start, h1Blk.end) + '\n' : '') + beforeH2
     )
       .replace(/\s+/g, ' ')
       .trim();

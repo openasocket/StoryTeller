@@ -19,6 +19,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { DEFAULT_MAX_CONFIG_BYTES, readRegularFileBounded } = require('../lib/fs-safe');
 
 const SUPPORTED_ENSEMBLE_HARNESSES = [
   'claude',
@@ -143,7 +144,7 @@ const INVISIBLE_CHAR_RE =
   /[\u0000\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF\uFFA0]|[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
 
 const DESCRIPTOR_SENSITIVE_RE =
-  /(?:https?:\/\/\S+|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:internal|corp|local|lan|amazonaws\.com|rds\.amazonaws\.com|svc\.cluster\.local)\b|(?:\/Users\/|\/home\/|\/private\/(?:var|tmp|etc)\/|\/var\/folders\/|\/etc\/|\/tmp\/|\/root\/|\/Volumes\/)\S+|~[A-Za-z0-9._-]*\/\S+|[A-Za-z]:\\(?:Users|Windows|Program Files|Temp|Documents|[^\s"'<>]+)|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{16,}|sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35})\b)/i;
+  /(?:https?:\/\/\S+|-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----|\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b|(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b|(?<![A-Za-z0-9._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:internal|corp|local|lan|amazonaws\.com|rds\.amazonaws\.com|svc\.cluster\.local)\b|(?:\/Users\/|\/home\/|\/private\/(?:var|tmp|etc)\/|\/var\/folders\/|\/etc\/|\/tmp\/|\/root\/|\/Volumes\/)\S+|~[A-Za-z0-9._-]*\/\S+|[A-Za-z]:\\(?:Users|Windows|Program Files|Temp|Documents|[^\s"'<>]+)|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{16,}|sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35})\b)/i;
 
 function getHomeDir(env = process.env) {
   const safeEnv = env || process.env;
@@ -582,7 +583,7 @@ function detectCrewEnsemble(selfId = 'storyteller', cwd = process.cwd(), env = p
     const claudeSettingsPath = path.join(claudeRoot, 'settings.json');
     if (fs.existsSync(claudeSettingsPath)) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8'));
+        const parsed = JSON.parse(readRegularFileBounded(claudeSettingsPath, DEFAULT_MAX_CONFIG_BYTES, 'Claude settings.json'));
         if (parsed && parsed.enabledPlugins && typeof parsed.enabledPlugins === 'object') {
           claudeEnabled = parsed.enabledPlugins;
         }

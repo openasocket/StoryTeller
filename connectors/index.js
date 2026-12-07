@@ -26,6 +26,7 @@ const { stripInvisibleChars } = require('../hooks/ledger');
 const {
   scrubSecretsInString,
   truncateUtf8String,
+  redactPemBlocksLinear,
 } = require('../engine/datasets');
 const { resolveEffectiveEnclave } = require('../engine/cli-runner');
 
@@ -87,10 +88,6 @@ const MUTATING_TOOL_TOKEN_RE =
 const MUTATING_SQL_RE =
   /\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|REPLACE|ATTACH|DETACH|GRANT|REVOKE|MERGE|CALL)\b/i;
 
-const PEM_PRIVATE_KEY_BLOCK_RE =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi;
-const ORPHAN_PEM_END_RE = /-----END [A-Z0-9 ]*PRIVATE KEY-----/gi;
-
 const EXTRA_CONNECTOR_SECRET_PATTERNS = Object.freeze([
   ['Google OAuth access token', /\bya29\.[A-Za-z0-9._-]{16,}\b/g],
   ['PostHog API key', /\bph[xc]_[A-Za-z0-9_-]{20,}\b/g],
@@ -109,15 +106,15 @@ const DISALLOWED_CTRL_RE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
 
 // Closing/opening untrusted fence breakout neutralization
 const UNTRUSTED_TAG_FULL_RE =
-  /<\s*\/?\s*(untrusted_(?:external_human|event|cross_effort)_data)\b([^>]*)>/gi;
+  /<\s*\/?\s*(untrusted_(?:external_human|event|cross_effort)_data)\b([^<>]{0,2048})>/gi;
 const UNTRUSTED_TAG_PARTIAL_RE =
   /<\s*\/?\s*(untrusted_(?:external_human|event|cross_effort)_data)\b/gi;
 
 // Crew wire-tag smuggling neutralization
 const WIRE_TAG_FULL_RE =
-  /\[\s*\/?\s*((?:CREW|STORYTELLER|RAINMAKER|MEASUREUP|HEADHONCHO|PROPELLERHEAD|NECKBEARD|HIPSTER|EDGELORD|INFRASMITH|CLOUTCHASER|USERCHAMP|REDLINE|DEALMAKER|TINFOIL)-[A-Z0-9_-]+)\b([^\]]*)\]/gi;
+  /\[\s*\/?\s*((?:CREW|STORYTELLER|RAINMAKER|MEASUREUP|HEADHONCHO|PROPELLERHEAD|NECKBEARD|HIPSTER|EDGELORD|INFRASMITH|CLOUTCHASER|USERCHAMP|REDLINE|DEALMAKER|TINFOIL)-[A-Z0-9_-]{1,64})\b([^\[\]]{0,2048})\]/gi;
 const WIRE_TAG_PARTIAL_RE =
-  /\[\s*\/?\s*((?:CREW|STORYTELLER|RAINMAKER|MEASUREUP|HEADHONCHO|PROPELLERHEAD|NECKBEARD|HIPSTER|EDGELORD|INFRASMITH|CLOUTCHASER|USERCHAMP|REDLINE|DEALMAKER|TINFOIL)-[A-Z0-9_-]+)/gi;
+  /\[\s*\/?\s*((?:CREW|STORYTELLER|RAINMAKER|MEASUREUP|HEADHONCHO|PROPELLERHEAD|NECKBEARD|HIPSTER|EDGELORD|INFRASMITH|CLOUTCHASER|USERCHAMP|REDLINE|DEALMAKER|TINFOIL)-[A-Z0-9_-]{1,64})/gi;
 
 const BLOCKED_HOSTNAMES = Object.freeze(
   new Set([
@@ -148,8 +145,21 @@ const BLOCKED_HOST_SUFFIXES = Object.freeze([
 const CTA_PHRASE_RE =
   /\b(?:get started|start(?: free| now| building| trial)?|try(?: free| now| it)?|book(?: a)? demo|request(?: a)? demo|sign up|signup|install|download|pricing|contact(?: sales| us)?|buy(?: now)?|subscribe|join|launch|deploy|learn more|read(?: the)? docs|upgrade|schedule|claim|watch demo|view demo)\b/i;
 
-const CTA_ATTR_RE =
-  /\b(?:class|id|role|data-event|data-ph-capture-attribute|data-cta|data-track)\s*=\s*["'][^"']*(?:cta|btn|button|primary|action|signup|demo|trial|install|pricing|hero)[^"']*["']/i;
+const CTA_ATTR_VALUE_RE =
+  /\b(?:class|id|role|data-event|data-ph-capture-attribute|data-cta|data-track)[ \t]*=[ \t]*(?:"([^"]{0,1024})"|'([^']{0,1024})')/gi;
+const CTA_ATTR_KEYWORD_RE =
+  /(?:cta|btn|button|primary|action|signup|demo|trial|install|pricing|hero)/i;
+
+function hasCtaAttribute(attrs) {
+  const src = String(attrs || '');
+  CTA_ATTR_VALUE_RE.lastIndex = 0;
+  let m;
+  while ((m = CTA_ATTR_VALUE_RE.exec(src)) !== null) {
+    const val = m[1] !== undefined ? m[1] : m[2] || '';
+    if (CTA_ATTR_KEYWORD_RE.test(val)) return true;
+  }
+  return false;
+}
 
 let cachedTemplatesDoc = null;
 
@@ -250,20 +260,13 @@ function scrubConnectorSecretsInLine(line) {
 }
 
 function scrubConnectorSecrets(text) {
-  let working = String(text || '');
-  let redactedCount = 0;
-
-  // 1. Redact full multi-line PEM private key blocks BEFORE splitting on newlines
-  PEM_PRIVATE_KEY_BLOCK_RE.lastIndex = 0;
-  working = working.replace(PEM_PRIVATE_KEY_BLOCK_RE, () => {
-    redactedCount += 1;
-    return '[REDACTED_SECRET]';
+  // 1. Redact full multi-line PEM private key blocks BEFORE splitting on newlines (strictly O(N))
+  const pemRes = redactPemBlocksLinear(String(text || ''), {
+    replacement: '[REDACTED_SECRET]',
+    redactUnclosedToEnd: true,
   });
-  ORPHAN_PEM_END_RE.lastIndex = 0;
-  working = working.replace(ORPHAN_PEM_END_RE, () => {
-    redactedCount += 1;
-    return '[REDACTED_SECRET]';
-  });
+  let working = pemRes.text;
+  let redactedCount = pemRes.redactedCount;
 
   // 2. Redact connector-specific and base patterns across the whole string
   for (const [, re] of EXTRA_CONNECTOR_SECRET_PATTERNS) {
@@ -306,7 +309,8 @@ function sanitizeSourceId(sourceId, maxLen = 64) {
   }
   const cleaned = scrubbed.text
     .replace(/[^a-zA-Z0-9._:/-]/g, '_')
-    .replace(/^_+|_+$/g, '')
+    .replace(/^_+/, '')
+    .replace(/(?<!_)_+$/, '')
     .slice(0, Math.max(8, Math.min(64, maxLen)));
   if (!cleaned) {
     return 'external';
@@ -587,7 +591,7 @@ function validatePublicHttpUrl(rawUrl, label = 'targetUrl') {
 
   const unbracketed =
     rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
-  const host = unbracketed.replace(/\.+$/, '').toLowerCase();
+  const host = unbracketed.replace(/(?<!\.)\.+$/, '').toLowerCase();
 
   if (!host) {
     throw createConnectorError(`Invalid ${label}: empty hostname`, {
@@ -785,12 +789,23 @@ function validateConnectorConfig(id, config = {}, options = {}) {
 
   // 4. Deep recursive zero-secret (`INV-16`) & raw-credential-field scan
   const seen = new WeakSet();
+  const MAX_CONFIG_WALK_NODES = 50000;
+  let walkedNodes = 0;
+  let nodeCapExceeded = false;
   const knownSensitiveEnvVars = new Set([
     ...(template.requiredEnvVars || []),
     ...(template.authEnvVarOneOf || []),
   ]);
 
   function walkConfig(node, keyPath, depth) {
+    walkedNodes += 1;
+    if (walkedNodes > MAX_CONFIG_WALK_NODES) {
+      if (!nodeCapExceeded) {
+        nodeCapExceeded = true;
+        errors.push(`Connector config exceeds maximum node cap (${MAX_CONFIG_WALK_NODES})`);
+      }
+      return;
+    }
     if (depth > 16) {
       errors.push(`Connector config nesting too deep at ${keyPath}`);
       return;
@@ -1345,7 +1360,7 @@ function decodeHtmlEntities(str) {
 }
 
 function cleanTextFragment(raw, maxLen = 240) {
-  const withoutTags = String(raw || '').replace(/<[^>]+>/g, ' ');
+  const withoutTags = String(raw || '').replace(/<[^<>]+>/g, ' ');
   const decoded = decodeHtmlEntities(withoutTags);
   return decoded.replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
@@ -1356,15 +1371,15 @@ function pushUnique(arr, item, maxItems = 30) {
 }
 
 function extractMetaContent(html, attrName, attrValue) {
-  const metaRe = /<meta\b([^>]*?)\/?>/gi;
+  const metaRe = /<meta\b([^<>]*)>/gi;
+  const keyRe = new RegExp(`\\b${attrName}[ \\t]*=[ \\t]*(?:"([^"]*)"|'([^']*)')`, 'i');
   let m;
   while ((m = metaRe.exec(html)) !== null) {
     const attrs = m[1];
-    const keyRe = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
     const keyMatch = keyRe.exec(attrs);
     const matchedVal = keyMatch ? (keyMatch[1] ?? keyMatch[2] ?? '').trim().toLowerCase() : '';
     if (matchedVal !== attrValue.toLowerCase()) continue;
-    const contentMatch = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+    const contentMatch = /\bcontent[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
     if (contentMatch) {
       const val = cleanTextFragment(contentMatch[1] ?? contentMatch[2] ?? '', 300);
       if (val) return val;
@@ -1373,12 +1388,161 @@ function extractMetaContent(html, attrName, attrValue) {
   return '';
 }
 
+function stripHtmlCommentsLinear(html) {
+  const src = String(html || '');
+  let pos = 0;
+  let idx = src.indexOf('<!--', pos);
+  if (idx === -1) return src;
+  const out = [];
+  while (idx !== -1) {
+    out.push(src.slice(pos, idx));
+    const endIdx = src.indexOf('-->', idx + 4);
+    if (endIdx === -1) {
+      out.push(src.slice(idx));
+      return out.join('');
+    }
+    out.push(' ');
+    pos = endIdx + 3;
+    idx = src.indexOf('<!--', pos);
+  }
+  out.push(src.slice(pos));
+  return out.join('');
+}
+
+function stripHtmlBlockTagsLinear(html, tagNames) {
+  let current = String(html || '');
+  for (const tag of tagNames) {
+    const lower = current.toLowerCase();
+    const openNeedle = `<${tag}`;
+    const closeNeedle = `</${tag}`;
+    let pos = 0;
+    let openIdx = lower.indexOf(openNeedle, pos);
+    if (openIdx === -1) continue;
+    const out = [];
+    while (openIdx !== -1) {
+      const afterNameIdx = openIdx + openNeedle.length;
+      const boundaryCh = afterNameIdx < current.length ? lower[afterNameIdx] : '';
+      const validBoundary =
+        boundaryCh === '>' ||
+        boundaryCh === '/' ||
+        boundaryCh === ' ' ||
+        boundaryCh === '\t' ||
+        boundaryCh === '\n' ||
+        boundaryCh === '\r';
+      if (!validBoundary) {
+        out.push(current.slice(pos, afterNameIdx));
+        pos = afterNameIdx;
+        openIdx = lower.indexOf(openNeedle, pos);
+        continue;
+      }
+      const gtIdx = current.indexOf('>', afterNameIdx);
+      if (gtIdx === -1) {
+        out.push(current.slice(pos));
+        pos = current.length;
+        break;
+      }
+      const closeIdx = lower.indexOf(closeNeedle, gtIdx + 1);
+      if (closeIdx === -1) {
+        out.push(current.slice(pos));
+        pos = current.length;
+        break;
+      }
+      const closeGt = current.indexOf('>', closeIdx + closeNeedle.length);
+      if (closeGt === -1) {
+        out.push(current.slice(pos));
+        pos = current.length;
+        break;
+      }
+      out.push(current.slice(pos, openIdx), ' ');
+      pos = closeGt + 1;
+      openIdx = lower.indexOf(openNeedle, pos);
+    }
+    if (pos < current.length) out.push(current.slice(pos));
+    current = out.join('');
+  }
+  return current;
+}
+
+function extractHtmlTagBlocksLinear(html, tagName) {
+  const src = String(html || '');
+  const lower = src.toLowerCase();
+  const openNeedle = `<${tagName}`;
+  const closeNeedle = `</${tagName}`;
+  const blocks = [];
+  let pos = 0;
+  let openIdx = lower.indexOf(openNeedle, pos);
+  while (openIdx !== -1) {
+    const afterNameIdx = openIdx + openNeedle.length;
+    const boundaryCh = afterNameIdx < src.length ? lower[afterNameIdx] : '';
+    const validBoundary =
+      boundaryCh === '>' ||
+      boundaryCh === '/' ||
+      boundaryCh === ' ' ||
+      boundaryCh === '\t' ||
+      boundaryCh === '\n' ||
+      boundaryCh === '\r';
+    if (!validBoundary) {
+      pos = afterNameIdx;
+      openIdx = lower.indexOf(openNeedle, pos);
+      continue;
+    }
+    const gtIdx = src.indexOf('>', afterNameIdx);
+    if (gtIdx === -1) break;
+    // Skip unclosed/malformed opening tag containing another `<` before `>`
+    const nestedLt = src.indexOf('<', afterNameIdx);
+    if (nestedLt !== -1 && nestedLt < gtIdx) {
+      pos = nestedLt;
+      openIdx = lower.indexOf(openNeedle, pos);
+      continue;
+    }
+    const closeIdx = lower.indexOf(closeNeedle, gtIdx + 1);
+    if (closeIdx === -1) break;
+    const closeGt = src.indexOf('>', closeIdx + closeNeedle.length);
+    if (closeGt === -1) break;
+    blocks.push({
+      attrs: src.slice(afterNameIdx, gtIdx),
+      inner: src.slice(gtIdx + 1, closeIdx),
+    });
+    pos = closeGt + 1;
+    openIdx = lower.indexOf(openNeedle, pos);
+  }
+  return blocks;
+}
+
+function extractFrontmatterField(raw, fieldName) {
+  const src = String(raw || '');
+  const nl = src.indexOf('\n');
+  if (nl === -1) return '';
+  if (!/^---[ \t]*\r?$/.test(src.slice(0, nl))) return '';
+  const windowText = src.slice(nl + 1, Math.min(src.length, 16384));
+  const lines = windowText.split(/\r?\n/);
+  const prefixRe = new RegExp(`^${fieldName}[ \\t]*:[ \\t]*["']?([^\\n"']+)["']?`, 'i');
+  for (const line of lines) {
+    if (/^---[ \t]*$/.test(line)) break;
+    const fm = prefixRe.exec(line);
+    if (fm) return fm[1];
+  }
+  return '';
+}
+
+function stripTrailingAtxHashesLinear(rawTitle) {
+  let end = rawTitle.length;
+  while (end > 0 && (rawTitle[end - 1] === ' ' || rawTitle[end - 1] === '\t')) end -= 1;
+  let hashStart = end;
+  while (hashStart > 0 && rawTitle[hashStart - 1] === '#') hashStart -= 1;
+  if (hashStart < end && (hashStart === 0 || rawTitle[hashStart - 1] === ' ' || rawTitle[hashStart - 1] === '\t')) {
+    end = hashStart;
+    while (end > 0 && (rawTitle[end - 1] === ' ' || rawTitle[end - 1] === '\t')) end -= 1;
+  }
+  return rawTitle.slice(0, end);
+}
+
 function stripMarkdownFencedCode(md) {
   const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
   let inFence = false;
   for (const line of lines) {
-    if (/^\s*(?:```|~~~)/.test(line)) {
+    if (/^[ \t]*(?:```|~~~)/.test(line)) {
       inFence = !inFence;
       continue;
     }
@@ -1393,17 +1557,18 @@ function stripMarkdownFencedCode(md) {
  */
 function extractMessagingSignals(rawHtmlOrText) {
   const raw = String(rawHtmlOrText || '');
-  const strippedHtml = raw
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(script|style|noscript|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+  const strippedHtml = stripHtmlBlockTagsLinear(
+    stripHtmlCommentsLinear(raw),
+    ['script', 'style', 'noscript', 'svg']
+  );
 
   let title = '';
-  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(strippedHtml);
-  if (titleMatch) {
-    title = cleanTextFragment(titleMatch[1], 240);
+  const titleBlocks = extractHtmlTagBlocksLinear(strippedHtml, 'title');
+  if (titleBlocks.length > 0) {
+    title = cleanTextFragment(titleBlocks[0].inner, 240);
   } else {
-    const fmTitle = /^---\s*\n[\s\S]*?^title\s*:\s*["']?([^\n"']+)["']?/m.exec(raw);
-    if (fmTitle) title = cleanTextFragment(fmTitle[1], 240);
+    const fmTitle = extractFrontmatterField(raw, 'title');
+    if (fmTitle) title = cleanTextFragment(fmTitle, 240);
   }
 
   let metaDescription = extractMetaContent(strippedHtml, 'name', 'description');
@@ -1411,8 +1576,8 @@ function extractMessagingSignals(rawHtmlOrText) {
     metaDescription = extractMetaContent(strippedHtml, 'property', 'og:description');
   }
   if (!metaDescription) {
-    const fmDesc = /^---\s*\n[\s\S]*?^description\s*:\s*["']?([^\n"']+)["']?/m.exec(raw);
-    if (fmDesc) metaDescription = cleanTextFragment(fmDesc[1], 300);
+    const fmDesc = extractFrontmatterField(raw, 'description');
+    if (fmDesc) metaDescription = cleanTextFragment(fmDesc, 300);
   }
 
   const ogTitle = extractMetaContent(strippedHtml, 'property', 'og:title');
@@ -1422,32 +1587,29 @@ function extractMessagingSignals(rawHtmlOrText) {
   const ctas = [];
 
   // HTML H1 & H2
-  const h1Re = /<h1\b[^>]*>([\s\S]*?)<\/h1>/gi;
-  let m;
-  while ((m = h1Re.exec(strippedHtml)) !== null) {
-    pushUnique(h1, cleanTextFragment(m[1], 240));
+  for (const blk of extractHtmlTagBlocksLinear(strippedHtml, 'h1')) {
+    pushUnique(h1, cleanTextFragment(blk.inner, 240));
   }
-  const h2Re = /<h2\b[^>]*>([\s\S]*?)<\/h2>/gi;
-  while ((m = h2Re.exec(strippedHtml)) !== null) {
-    pushUnique(h2, cleanTextFragment(m[1], 240));
+  for (const blk of extractHtmlTagBlocksLinear(strippedHtml, 'h2')) {
+    pushUnique(h2, cleanTextFragment(blk.inner, 240));
   }
 
   // HTML CTAs: buttons, submit inputs, and CTA-like links
-  const buttonRe = /<button\b[^>]*>([\s\S]*?)<\/button>/gi;
-  while ((m = buttonRe.exec(strippedHtml)) !== null) {
-    pushUnique(ctas, cleanTextFragment(m[1], 140));
+  for (const blk of extractHtmlTagBlocksLinear(strippedHtml, 'button')) {
+    pushUnique(ctas, cleanTextFragment(blk.inner, 140));
   }
-  const submitRe = /<input\b([^>]*\btype\s*=\s*(?:"submit"|'submit'|submit)[^>]*)\/?>/gi;
-  while ((m = submitRe.exec(strippedHtml)) !== null) {
-    const valMatch = /\bvalue\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(m[1]);
+  const inputRe = /<input\b([^<>]*)>/gi;
+  let m;
+  while ((m = inputRe.exec(strippedHtml)) !== null) {
+    const attrs = m[1];
+    if (!/\btype[ \t]*=[ \t]*(?:"submit"|'submit'|submit\b)/i.test(attrs)) continue;
+    const valMatch = /\bvalue[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
     if (valMatch) pushUnique(ctas, cleanTextFragment(valMatch[1] ?? valMatch[2] ?? '', 140));
   }
-  const anchorRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-  while ((m = anchorRe.exec(strippedHtml)) !== null) {
-    const attrs = m[1] || '';
-    const label = cleanTextFragment(m[2], 140);
+  for (const blk of extractHtmlTagBlocksLinear(strippedHtml, 'a')) {
+    const label = cleanTextFragment(blk.inner, 140);
     if (!label) continue;
-    if (CTA_ATTR_RE.test(attrs) || CTA_PHRASE_RE.test(label)) {
+    if (hasCtaAttribute(blk.attrs) || CTA_PHRASE_RE.test(label)) {
       pushUnique(ctas, label);
     }
   }
@@ -1455,19 +1617,19 @@ function extractMessagingSignals(rawHtmlOrText) {
   // Markdown H1, H2, and CTA links (outside fenced code blocks)
   const mdBody = stripMarkdownFencedCode(raw);
   for (const line of mdBody.split('\n')) {
-    const mdH1 = /^\s*#\s+(.+?)\s*#*\s*$/.exec(line);
+    const mdH1 = /^[ \t]*#[ \t]+(.+)$/.exec(line);
     if (mdH1) {
-      pushUnique(h1, cleanTextFragment(mdH1[1], 240));
+      pushUnique(h1, cleanTextFragment(stripTrailingAtxHashesLinear(mdH1[1]), 240));
       continue;
     }
-    const mdH2 = /^\s*##\s+(.+?)\s*#*\s*$/.exec(line);
+    const mdH2 = /^[ \t]*##[ \t]+(.+)$/.exec(line);
     if (mdH2) {
-      pushUnique(h2, cleanTextFragment(mdH2[1], 240));
+      pushUnique(h2, cleanTextFragment(stripTrailingAtxHashesLinear(mdH2[1]), 240));
       continue;
     }
   }
 
-  const mdLinkRe = /\[([^\]\n]{1,140})\]\(([^)\s]+)\)/g;
+  const mdLinkRe = /\[([^\[\]\n]{1,140})\]\(([^()\s]+)\)/g;
   while ((m = mdLinkRe.exec(mdBody)) !== null) {
     const label = cleanTextFragment(m[1].replace(/[*_`]/g, ''), 140);
     if (label && CTA_PHRASE_RE.test(label)) {

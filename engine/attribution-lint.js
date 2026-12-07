@@ -41,6 +41,7 @@ const {
   truncateUtf8String,
   scrubSecretsInString,
   scrubSecretsInValue,
+  redactPemBlocksLinear,
 } = require('./datasets');
 const {
   decodeHtmlEntities,
@@ -80,10 +81,6 @@ const PROTECTED_NON_LEDGER_BASENAMES = new Set(
     .filter((f) => f !== STORYTELLER_FILE.toLowerCase())
 );
 
-const PEM_PRIVATE_KEY_BLOCK_RE =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi;
-const ORPHAN_PEM_END_RE = /-----END [A-Z0-9 ]*PRIVATE KEY-----/gi;
-
 const EXTRA_SECRET_PATTERNS = Object.freeze([
   /\bya29\.[A-Za-z0-9._-]{16,}\b/g,
   /\bph[xc]_[A-Za-z0-9_-]{20,}\b/g,
@@ -108,18 +105,12 @@ function createLintError(message, exitCode = 2, code = 'ATTRIBUTION_LINT_ERROR')
 }
 
 function scrubExtraSecrets(raw) {
-  let out = String(raw || '');
-  let extraRedactions = 0;
-  PEM_PRIVATE_KEY_BLOCK_RE.lastIndex = 0;
-  out = out.replace(PEM_PRIVATE_KEY_BLOCK_RE, () => {
-    extraRedactions += 1;
-    return '[REDACTED_SECRET]';
+  const pemRes = redactPemBlocksLinear(String(raw || ''), {
+    replacement: '[REDACTED_SECRET]',
+    redactUnclosedToEnd: true,
   });
-  ORPHAN_PEM_END_RE.lastIndex = 0;
-  out = out.replace(ORPHAN_PEM_END_RE, () => {
-    extraRedactions += 1;
-    return '[REDACTED_SECRET]';
-  });
+  let out = pemRes.text;
+  let extraRedactions = pemRes.redactedCount;
   for (const re of EXTRA_SECRET_PATTERNS) {
     re.lastIndex = 0;
     out = out.replace(re, () => {
@@ -177,30 +168,50 @@ function scrubUrlSensitiveParams(rawUrl) {
   return scrubExtraSecrets(`${cleanBefore}${hashPart}`).text;
 }
 
+const MAX_SCRUB_DEPTH = 64;
+const MAX_SCRUB_NODES = 50000;
+
 function scrubValueDeep(value) {
   let total = 0;
-  function walk(node) {
+  let visitedNodes = 0;
+  const activeStack = new WeakSet();
+  function walk(node, depth) {
+    visitedNodes += 1;
+    if (visitedNodes > MAX_SCRUB_NODES) {
+      return '[TRUNCATED_NODES]';
+    }
     if (typeof node === 'string') {
       const res = scrubExtraSecrets(node);
       total += res.redactedCount;
       return res.text;
     }
-    if (Array.isArray(node)) {
-      return node.map(walk);
+    if (!node || typeof node !== 'object') {
+      return node;
     }
-    if (node && typeof node === 'object') {
+    if (depth >= MAX_SCRUB_DEPTH) {
+      return '[TRUNCATED_DEPTH]';
+    }
+    if (activeStack.has(node)) {
+      return '[CIRCULAR]';
+    }
+    activeStack.add(node);
+    try {
+      if (Array.isArray(node)) {
+        return node.map((item) => walk(item, depth + 1));
+      }
       const out = {};
       for (const [k, v] of Object.entries(node)) {
         const keyRes = scrubExtraSecrets(k);
         total += keyRes.redactedCount;
-        out[keyRes.text] = walk(v);
+        out[keyRes.text] = walk(v, depth + 1);
       }
       return out;
+    } finally {
+      activeStack.delete(node);
     }
-    return node;
   }
   return {
-    value: walk(value),
+    value: walk(value, 0),
     redactedCount: total,
   };
 }
@@ -379,42 +390,58 @@ function readLedgerSafely(cwd, explicitLedgerPath = null, env = process.env) {
  */
 function maskMarkdownInlineCode(text) {
   const src = String(text || '');
-  let out = '';
+  const len = src.length;
+  const failedTickLens = new Set();
+  const out = [];
   let i = 0;
-  while (i < src.length) {
+  while (i < len) {
     if (src[i] === '`') {
       let tickLen = 0;
-      while (i + tickLen < src.length && src[i + tickLen] === '`') {
+      while (i + tickLen < len && src[i + tickLen] === '`') {
         tickLen += 1;
+      }
+      if (failedTickLens.has(tickLen)) {
+        out.push(src.slice(i, i + tickLen));
+        i += tickLen;
+        continue;
       }
       const closeSeq = '`'.repeat(tickLen);
       let searchIdx = i + tickLen;
       let closeIdx = -1;
-      while (searchIdx < src.length) {
+      while (searchIdx < len) {
         const candidate = src.indexOf(closeSeq, searchIdx);
         if (candidate === -1) break;
         const beforeOk = candidate === i + tickLen || src[candidate - 1] !== '`';
-        const afterOk = candidate + tickLen >= src.length || src[candidate + tickLen] !== '`';
+        const afterOk = candidate + tickLen >= len || src[candidate + tickLen] !== '`';
         if (beforeOk && afterOk) {
           closeIdx = candidate;
           break;
         }
-        searchIdx = candidate + 1;
+        // Skip past the entire contiguous run of backticks to stay strictly O(N)
+        let runEnd = candidate + tickLen;
+        while (runEnd < len && src[runEnd] === '`') runEnd += 1;
+        searchIdx = runEnd;
       }
       if (closeIdx !== -1) {
         const span = src.slice(i, closeIdx + tickLen);
-        out += span.replace(/[^\n]/g, ' ');
+        out.push(span.replace(/[^\n]/g, ' '));
         i = closeIdx + tickLen;
         continue;
       }
-      out += src.slice(i, i + tickLen);
+      failedTickLens.add(tickLen);
+      out.push(src.slice(i, i + tickLen));
       i += tickLen;
       continue;
     }
-    out += src[i];
-    i += 1;
+    const nextTick = src.indexOf('`', i);
+    if (nextTick === -1) {
+      out.push(src.slice(i));
+      break;
+    }
+    out.push(src.slice(i, nextTick));
+    i = nextTick;
   }
-  return out;
+  return out.join('');
 }
 
 function safeDecodeQueryComponent(raw) {
@@ -550,35 +577,156 @@ function unwrapJsxStringLiteral(expr) {
   return null;
 }
 
+/**
+ * Strictly O(N) character-level parser for flat JSX router object literals
+ * (`{ pathname: "...", search: "...", hash: "...", query: { k: "v" } }`).
+ * Avoids regex string/quote backtracking on adversarial inputs.
+ */
+function parseSimpleJsObjectLiteral(inner, allowNestedQuery = false) {
+  const fields = Object.create(null);
+  const src = String(inner || '');
+  const len = src.length;
+  let i = 0;
+
+  const isWs = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r';
+  const isIdentChar = (c) =>
+    (c >= 'a' && c <= 'z') ||
+    (c >= 'A' && c <= 'Z') ||
+    (c >= '0' && c <= '9') ||
+    c === '_' ||
+    c === '.' ||
+    c === '-';
+
+  const readQuoted = () => {
+    const q = src[i];
+    const start = i;
+    i += 1;
+    while (i < len) {
+      const ch = src[i];
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === q) {
+        i += 1;
+        return src.slice(start, i);
+      }
+      i += 1;
+    }
+    return null;
+  };
+
+  while (i < len) {
+    while (i < len && (isWs(src[i]) || src[i] === ',')) i += 1;
+    if (i >= len) break;
+
+    let key = '';
+    if (src[i] === '"' || src[i] === "'") {
+      const rawKey = readQuoted();
+      if (!rawKey) break;
+      key = rawKey.slice(1, -1);
+    } else {
+      const keyStart = i;
+      while (i < len && isIdentChar(src[i])) i += 1;
+      key = src.slice(keyStart, i);
+    }
+    if (!key) {
+      i += 1;
+      continue;
+    }
+
+    while (i < len && isWs(src[i])) i += 1;
+    if (i >= len || src[i] !== ':') {
+      // Skip until next comma at depth 0
+      while (i < len && src[i] !== ',') i += 1;
+      continue;
+    }
+    i += 1;
+    while (i < len && isWs(src[i])) i += 1;
+    if (i >= len) break;
+
+    const ch = src[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const rawVal = readQuoted();
+      if (!rawVal) break;
+      const decoded = unwrapJsxStringLiteral(rawVal);
+      if (decoded !== null && !(key in fields)) {
+        fields[key] = decoded;
+      }
+    } else if (ch === '{') {
+      const objStart = i + 1;
+      let depth = 1;
+      i += 1;
+      let q = null;
+      while (i < len && depth > 0) {
+        const c = src[i];
+        if (q) {
+          if (c === '\\') {
+            i += 2;
+            continue;
+          }
+          if (c === q) q = null;
+        } else if (c === '"' || c === "'" || c === '`') {
+          q = c;
+        } else if (c === '{') {
+          depth += 1;
+        } else if (c === '}') {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+        i += 1;
+      }
+      const nestedRaw = src.slice(objStart, i);
+      if (i < len && src[i] === '}') i += 1;
+      if (allowNestedQuery && key === 'query' && !('query' in fields)) {
+        fields.query = parseSimpleJsObjectLiteral(nestedRaw, false);
+      }
+    } else {
+      // Skip arbitrary non-string value cleanly respecting quotes and balanced delimiters
+      let depth = 0;
+      let q = null;
+      while (i < len) {
+        const c = src[i];
+        if (q) {
+          if (c === '\\') {
+            i += 2;
+            continue;
+          }
+          if (c === q) q = null;
+        } else if (c === '"' || c === "'" || c === '`') {
+          q = c;
+        } else if (c === '(' || c === '[' || c === '{') {
+          depth += 1;
+        } else if (c === ')' || c === ']' || c === '}') {
+          if (depth > 0) depth -= 1;
+        } else if (c === ',' && depth === 0) {
+          break;
+        }
+        i += 1;
+      }
+    }
+  }
+  return fields;
+}
+
 function unwrapJsxRouterObject(expr) {
   const s = String(expr || '').trim();
   if (!s.startsWith('{') || !s.endsWith('}')) return null;
   const inner = s.slice(1, -1);
-  const extractField = (fieldName) => {
-    const re = new RegExp(`(?:^|[,{\\s])${fieldName}\\s*:\\s*("([^"\\\\]|\\\\.)*"|'([^'\\\\]|\\\\.)*'|\`([^\`\\\\]|\\\\.)*\`)`);
-    const m = re.exec(inner);
-    return m ? unwrapJsxStringLiteral(m[1]) : null;
-  };
-  const pathname = extractField('pathname');
-  let search = extractField('search');
-  let hash = extractField('hash');
+  const parsed = parseSimpleJsObjectLiteral(inner, true);
+  const pathname = typeof parsed.pathname === 'string' ? parsed.pathname : null;
+  let search = typeof parsed.search === 'string' ? parsed.search : null;
+  const hash = typeof parsed.hash === 'string' ? parsed.hash : null;
 
-  if (!search) {
-    const qObjMatch = /(?:^|[,\s])query\s*:\s*\{([^}]*)\}/.exec(inner);
-    if (qObjMatch) {
-      const pairs = [];
-      const pairRe = /(["']?[A-Za-z0-9_.-]+["']?)\s*:\s*("([^"\\]|\\.)*"|'([^'\\]|\\.)*'|`([^`\\]|\\.)*`)/g;
-      let pm;
-      while ((pm = pairRe.exec(qObjMatch[1])) !== null) {
-        const k = pm[1].replace(/^["']|["']$/g, '');
-        const v = unwrapJsxStringLiteral(pm[2]);
-        if (k && v !== null) {
-          pairs.push(`${k}=${v}`);
-        }
+  if (!search && parsed.query && typeof parsed.query === 'object') {
+    const pairs = [];
+    for (const [k, v] of Object.entries(parsed.query)) {
+      if (k && typeof v === 'string') {
+        pairs.push(`${k}=${v}`);
       }
-      if (pairs.length > 0) {
-        search = `?${pairs.join('&')}`;
-      }
+    }
+    if (pairs.length > 0) {
+      search = `?${pairs.join('&')}`;
     }
   }
 
@@ -699,7 +847,7 @@ function parseHtmlAttributes(attrText) {
 }
 
 function stripInnerHtmlToText(fragment) {
-  return decodeHtmlEntities(String(fragment || '').replace(/<[^>]+>/g, ' '))
+  return decodeHtmlEntities(String(fragment || '').replace(/<[^<>]+>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -710,7 +858,7 @@ function normalizeMarkdownHref(rawTarget) {
   if (s.startsWith('<') && s.includes('>')) {
     return s.slice(1, s.indexOf('>')).trim();
   }
-  const spaceIdx = s.search(/\s+["'(]/);
+  const spaceIdx = s.search(/(?<!\s)\s+["'(]/);
   if (spaceIdx !== -1) {
     s = s.slice(0, spaceIdx).trim();
   }
@@ -726,6 +874,36 @@ function scanMarkdownInlineLinks(maskedText, lineStarts = null) {
   const src = String(maskedText || '');
   const len = src.length;
   const linesIdx = lineStarts || createLineIndex(src);
+
+  // Pre-compute matching `]` index for every `[` in a single strictly O(N) stack pass
+  // (resetting on paragraph breaks `\n\n` and skipping backslash-escaped chars).
+  const closeForOpen = new Map();
+  const stack = [];
+  for (let p = 0; p < len; p += 1) {
+    const ch = src[p];
+    if (ch === '\\' && p + 1 < len) {
+      p += 1;
+      continue;
+    }
+    if (ch === '\n' && p + 1 < len && src[p + 1] === '\n') {
+      stack.length = 0;
+      continue;
+    }
+    if (ch === '[') {
+      stack.push(p);
+    } else if (ch === ']') {
+      if (stack.length > 0) {
+        closeForOpen.set(stack.pop(), p);
+      }
+    }
+  }
+
+  if (closeForOpen.size === 0) {
+    return results;
+  }
+
+  const lastCloseParen = src.lastIndexOf(')');
+  const MAX_LINK_TARGET_LEN = 4096;
   let i = 0;
 
   while (i < len) {
@@ -735,45 +913,34 @@ function scanMarkdownInlineLinks(maskedText, lineStarts = null) {
         i += 1;
         continue;
       }
-      // Find matching closing `]` allowing nested `[...]` (e.g. linked badges `[![alt](img)](url)`)
-      let depth = 1;
-      let j = i + 1;
-      while (j < len && depth > 0) {
-        if (src[j] === '\\' && j + 1 < len) {
-          j += 2;
-          continue;
-        }
-        if (src[j] === '[') depth += 1;
-        else if (src[j] === ']') depth -= 1;
-        else if (src[j] === '\n' && src[j + 1] === '\n') break;
-        j += 1;
-      }
-      if (depth !== 0) {
+      const labelEnd = closeForOpen.get(i);
+      if (labelEnd === undefined) {
         i += 1;
         continue;
       }
-      const labelEnd = j - 1;
-      if (j < len && src[j] === '(') {
-        // Parse target inside `(...)` with balanced parentheses or `<...>`
+      const j = labelEnd + 1;
+      if (j < len && src[j] === '(' && j < lastCloseParen) {
+        // Parse target inside `(...)` with balanced parentheses or `<...>` (bounded to stay O(N))
         let k = j + 1;
         while (k < len && (src[k] === ' ' || src[k] === '\t')) k += 1;
         let rawTarget = '';
         let endParen = -1;
-        if (k < len && src[k] === '<') {
+        const maxScan = Math.min(len, j + 1 + MAX_LINK_TARGET_LEN);
+        if (k < maxScan && src[k] === '<') {
           const gt = src.indexOf('>', k + 1);
-          if (gt !== -1) {
+          if (gt !== -1 && gt < maxScan) {
             rawTarget = src.slice(k, gt + 1);
             const closeP = src.indexOf(')', gt + 1);
-            if (closeP !== -1) endParen = closeP;
+            if (closeP !== -1 && closeP < maxScan) endParen = closeP;
           }
         } else {
           let pDepth = 1;
           let m = j + 1;
           let inQuote = null;
-          while (m < len && pDepth > 0) {
+          while (m < maxScan && pDepth > 0) {
             const ch = src[m];
             if (ch === '\n') break;
-            if (ch === '\\' && m + 1 < len) {
+            if (ch === '\\' && m + 1 < maxScan) {
               m += 2;
               continue;
             }
@@ -802,7 +969,7 @@ function scanMarkdownInlineLinks(maskedText, lineStarts = null) {
           const rawLabel = src.slice(i + 1, labelEnd);
           // For linked images `[![alt](img)](url)`, extract alt text
           const cleanLabel = rawLabel
-            .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+            .replace(/!\[([^\[\]]*)\]\([^()\n]*\)/g, '$1')
             .replace(/[*_`~]/g, '')
             .replace(/\s+/g, ' ')
             .trim();
@@ -839,12 +1006,17 @@ function scanHtmlElements(maskedText, lineStarts = null) {
   const elements = [];
   const src = String(maskedText || '');
   const len = src.length;
+  const lastGt = src.lastIndexOf('>');
+  if (lastGt === -1) return elements;
+  const lastCloseBrace = src.lastIndexOf('}');
   const linesIdx = lineStarts || createLineIndex(src);
+  const MAX_TAG_ATTR_SCAN = 16384;
+  const MAX_JSX_BRACE_DEPTH = 32;
   let i = 0;
 
-  while (i < len) {
+  while (i < len && i < lastGt) {
     const lt = src.indexOf('<', i);
-    if (lt === -1) break;
+    if (lt === -1 || lt > lastGt) break;
 
     // Match opening tag name
     let pos = lt + 1;
@@ -864,13 +1036,16 @@ function scanHtmlElements(maskedText, lineStarts = null) {
     }
 
     // Scan to closing `>` respecting quotes and balanced JSX `{...}` expressions
+    // (bounded & aborts on unquoted/unbraced `<` so malformed `<a <a ...` stays strictly O(N))
     const attrStart = pos;
+    const maxPos = Math.min(len, attrStart + MAX_TAG_ATTR_SCAN);
     let quote = null;
     let braceDepth = 0;
-    while (pos < len) {
+    let hitNestedLt = -1;
+    while (pos < maxPos) {
       const ch = src[pos];
       if (quote) {
-        if (ch === '\\' && braceDepth > 0 && pos + 1 < len) {
+        if (ch === '\\' && braceDepth > 0 && pos + 1 < maxPos) {
           pos += 2;
           continue;
         }
@@ -879,12 +1054,22 @@ function scanHtmlElements(maskedText, lineStarts = null) {
         quote = ch;
       } else if (ch === '{') {
         braceDepth += 1;
+        if (braceDepth > MAX_JSX_BRACE_DEPTH || pos > lastCloseBrace) {
+          break;
+        }
       } else if (ch === '}' && braceDepth > 0) {
         braceDepth -= 1;
+      } else if (ch === '<' && braceDepth === 0) {
+        hitNestedLt = pos;
+        break;
       } else if (ch === '>' && braceDepth === 0) {
         break;
       }
       pos += 1;
+    }
+    if (hitNestedLt !== -1) {
+      i = hitNestedLt;
+      continue;
     }
     if (pos >= len || src[pos] !== '>') {
       i = lt + 1;
@@ -1036,11 +1221,32 @@ function detectAttributionFormat(filePath, rawContent = '') {
   return detectFormat(filePath, rawContent);
 }
 
+function maskBlockDelimitedLinear(text, openToken, closeToken) {
+  const src = String(text || '');
+  let pos = 0;
+  let idx = src.indexOf(openToken, pos);
+  if (idx === -1) return src;
+  const out = [];
+  while (idx !== -1) {
+    out.push(src.slice(pos, idx));
+    const endIdx = src.indexOf(closeToken, idx + openToken.length);
+    if (endIdx === -1) {
+      out.push(src.slice(idx));
+      return out.join('');
+    }
+    const span = src.slice(idx, endIdx + closeToken.length);
+    out.push(span.replace(/[^\n]/g, ' '));
+    pos = endIdx + closeToken.length;
+    idx = src.indexOf(openToken, pos);
+  }
+  out.push(src.slice(pos));
+  return out.join('');
+}
+
 function prepareAttributionScanText(rawText, format = 'markdown') {
   if (format === 'jsx') {
-    return String(rawText || '')
-      .replace(/\{\/\*[\s\S]*?\*\/\}/g, (seg) => seg.replace(/[^\n]/g, ' '))
-      .replace(/\/\*[\s\S]*?\*\//g, (seg) => seg.replace(/[^\n]/g, ' '));
+    const noJsxComments = maskBlockDelimitedLinear(rawText, '{/*', '*/}');
+    return maskBlockDelimitedLinear(noJsxComments, '/*', '*/');
   }
   const baseMasked = maskNonProseBlocks(rawText, format);
   return format === 'markdown' ? maskMarkdownInlineCode(baseMasked) : baseMasked;
@@ -1089,7 +1295,7 @@ function buildLinksAndHtmlElements(rawText, format = 'markdown') {
 
     // 2. Reference-style definitions `[id]: href`
     const refUsageText = new Map();
-    const refUsageRe = /\[([^\]]+)\]\[([^\]]*)\]/g;
+    const refUsageRe = /\[([^\[\]]+)\]\[([^\[\]]*)\]/g;
     let um;
     while ((um = refUsageRe.exec(scanText)) !== null) {
       const refId = (um[2] || um[1]).trim().toLowerCase();
@@ -1097,7 +1303,7 @@ function buildLinksAndHtmlElements(rawText, format = 'markdown') {
         refUsageText.set(refId, um[1].trim());
       }
     }
-    const refDefRe = /^\s{0,3}\[([^\]]+)\]:\s*(\S+)/gm;
+    const refDefRe = /^[ \t]{0,3}\[([^\[\]]+)\]:[ \t]*(\S+)/gm;
     let rm;
     while ((rm = refDefRe.exec(scanText)) !== null) {
       const refId = rm[1].trim().toLowerCase();

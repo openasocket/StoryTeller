@@ -312,7 +312,7 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
   let body = '';
   try {
     body = readRegularFileBounded(SKILL_PATH, DEFAULT_MAX_CONFIG_BYTES, 'StoryTeller skill').replace(
-      /^---[\s\S]*?---\s*/,
+      /^---[\s\S]{0,16384}?---\s*/,
       ''
     );
   } catch {

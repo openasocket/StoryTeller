@@ -18,7 +18,7 @@ const MAX_SHIM_BYTES = 16 * 1024;
 const TIMEOUT_MS = 10000;
 
 const CONTROL_CHAR_RE = /[\r\n\0]/;
-const TRAILING_DOT_SPACE_RE = /[.\s]+$/;
+const TRAILING_DOT_SPACE_RE = /(?<![.\s])[.\s]+$/;
 const UNSAFE_SCRIPT_EXT_RE = /\.(ps1|vbs|js|wsf)$/i;
 const CMD_BATCH_EXT_RE = /\.(cmd|bat)$/i;
 
