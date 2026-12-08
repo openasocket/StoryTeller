@@ -78,7 +78,7 @@ StoryTeller walks the **5-Rung Narrative Cut Ladder** (defined in [`AGENTS.md`](
   - **Tier 1 (Agent-Local):** Bounded buckets under `$CREW_CONFIG_DIR/memory/agents/storyteller/`: `preferences.jsonl` (max `24`, anti-rut decay), `insights.jsonl` (max `32`), `learned-skills/<slug>.md` (max `20`), and `dead-ends.jsonl` (max `32`).
   - **Tier 2 (Team Truth) & Compliance Compartment Wall:** `memory/teams/<team>/{canon-truth.json,causal-graph.jsonl}` for commercial work; regulated enclaves (`cmmc`, `finsec`, `hipaa`, `regulated`) are hard-isolated under `$CREW_CONFIG_DIR/enclaves/<enclave-id>/...` so regulated markers never bleed into commercial or global pools.
   - **Tier 3 (Injection, GRPO & Anti-Poisoning):** Deviation-driven top-K memory injection (`<= 1,500–2,500` tok / `<= 6,000` chars default, `<= 10,000` hard ceiling; ledger digest `<= 800` tok / `<= 3,200` chars), training-free GRPO passive scoring (`grpo-signals.jsonl`, clamped `[-10, 10]`), and **Memory Write Authority** blocking `<untrusted_external_human_data>`, `<untrusted_event_data>`, and `<untrusted_cross_effort_data>` from mutating `preferences` or `learned-skills`.
-- **SlopTimize (`st`) & RustyGraphify (`graph-nav`) Lazy-Load:** Tri-state `auto | enabled | disabled` (plus `ST_DISABLED=1` hard opt-out for `st`), validated via `< 1ms` pure-PATH/fs probes before lazy-loading `sloptimize.md` or `graph-navigation.md` (`$CREW_SLOPTIMIZE_PROMPT` / `$CREW_GRAPH_NAVIGATION_PROMPT` or `$CREW_CONFIG_DIR/registry.json`), skipping cleanly on non-code tasks or unconfigured repos with zero raw host paths emitted.
+- **SlopTimize (`st`) & CrewGraph (`crew-graph`) Lazy-Load:** Tri-state `auto | enabled | disabled` (plus `ST_DISABLED=1` hard opt-out for `st`), validated via `< 1ms` pure-PATH/fs probes (checking `.crew/graph.json` first with read-only legacy fallback and Option A `$CREW_CONFIG_DIR/graph-owner.json` handoff to `crew-flashmob`) before lazy-loading `sloptimize.md` or `graph-navigation.md` (`$CREW_SLOPTIMIZE_PROMPT` / `$CREW_GRAPH_NAVIGATION_PROMPT` or `$CREW_CONFIG_DIR/registry.json`), skipping cleanly on non-code tasks or unconfigured repos with zero raw host paths emitted.
 - **Crew Spark (`✦`) Automation:** Copy [`.crew/sparks.example.yaml`](./.crew/sparks.example.yaml) to `.crew/sparks.yaml` for `crew spark` automations (with read-only `.maestro/cue.yaml` fallback) and `alwaysConfirmActions` human approval gates before live publishes or paid spend.
 - **Git Commits, `Crew:` Trailer & Explicit Release Notes:** Every commit includes a clear subject line plus a concise bulleted body (what changed + verification) and ends with one single-line `Crew:` trailer (`Crew: StoryTeller (<short-skill>) <https://thecrewis.here/storyteller>`, `Crew: StoryTeller <https://thecrewis.here/storyteller>`, or `plan.gitTrailer` in FlashMob; opt out only via `CREW_GIT_TRAILERS=0` or `"gitTrailers": false` in `.crew.json` / `$CREW_CONFIG_DIR/registry.json`). Every GitHub Release publishes explicit written Markdown `--notes` / `--notes-file` (`## What's Changed`, highlights, commits, verification, `**Full Changelog**` compare link)—never bare `--generate-notes` alone.
 
@@ -145,7 +145,7 @@ node scripts/install-all.js --antigravity-mode=agents   # reversible 4x mode (sh
 # Opt-in git pull (off by default; guarded main/origin/clean) & standalone skill mirroring
 node scripts/install-all.js --pull --mirror-skills
 
-# Persist SlopTimize (st) & RustyGraphify graph-nav policy (auto | enabled | disabled)
+# Persist SlopTimize (st) & CrewGraph (crew-graph) graph-nav policy (auto | enabled | disabled)
 node scripts/install-all.js --sloptimize=auto --graph-nav=auto
 ```
 
@@ -200,7 +200,7 @@ npm run lint:attribution -- --target README.md --json
 [`scripts/install-tools.js`](./scripts/install-tools.js) provides an explicit, user-invoked cross-platform installer (`shell: false`, scrubbed child env, zero `curl | sh` or `wget | sh`) for optional local CLI accelerators wrapped by [`engine/cli-runner.js`](./engine/cli-runner.js). StoryTeller never auto-installs binaries during hooks or agent turns.
 
 - **Core tools:** `lychee` (broken links), `lighthouse` (SEO/accessibility/Core Web Vitals), `jq` (JSON filtering)
-- **Optional tool:** `html-validate` (HTML5 semantic markup validation)
+- **Optional tools:** `html-validate` (HTML5 semantic markup validation), `crew-graph` (standalone pure-Rust 25-language code-graph builder from `https://github.com/openasocket/crew-graph`, SHA-256-verified prebuilt release or `cargo` fallback, automatically yielding to `crew-flashmob` when `$CREW_CONFIG_DIR/graph-owner.json` declares `"owner": "crew-flashmob"`)
 - **Safe bounded execution ([`engine/cli-runner.js`](./engine/cli-runner.js)):** Unconditionally passes `--headless=new`, `--no-sandbox`, `--use-mock-keychain`, and `--password-store=basic` to Chrome/Lighthouse, blocks cloud metadata endpoints and remote URLs under `--enclave`, caps stdout JSON at `<= 8 KiB`, and writes raw tool output only to `.local/` (`--write-raw`) or `--out <path>`.
 
 ```bash

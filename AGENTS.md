@@ -28,7 +28,7 @@ Check `.storyteller.json`, `.rainmaker.json`, code/docs: (1) ICP/pain? (2) 1 con
 
 ## Graph Navigation & SlopTimize
 
-- **Graph Nav:** Skip non-code/single-file/unconfigured repos or `CREW_GRAPH_NAVIGATION_MODE=disabled`. Cross-file: check `command -v st rustygraphify` + `test -f rustygraphify-out/graph.json` or `st graph stats`; if active, lazy-load `graph-navigation.md` (`$CREW_GRAPH_NAVIGATION_PROMPT` or `$CREW_CONFIG_DIR/registry.json` `executiveModel.graphNavigationPromptPath`) & verify in source—else skip cleanly.
+- **Graph Nav:** Skip non-code/single-file/unconfigured repos or `CREW_GRAPH_NAVIGATION_MODE=disabled`. Cross-file: check `command -v st crew-graph` + `test -f .crew/graph.json` (yield to `crew-flashmob graph refresh`) or `st graph stats`; lazy-load `graph-navigation.md` (`$CREW_GRAPH_NAVIGATION_PROMPT` or `$CREW_CONFIG_DIR/registry.json` `executiveModel.graphNavigationPromptPath`) & verify—else skip cleanly.
 - **SlopTimize (`st`):** `auto|enabled|disabled`; if `CREW_SLOPTIMIZE_MODE=disabled`, `ST_DISABLED=1`, or `command -v st` fails, run ordinary commands with zero `st` prefixing. Active: prefix `st` and lazy-load `sloptimize.md` (`$CREW_SLOPTIMIZE_PROMPT` or `executiveModel.sloptimizePromptPath`) on demand.
 
 ## Store, Envelopes & Memory

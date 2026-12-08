@@ -43,7 +43,7 @@ StoryTeller/
 ├── plugin.json                         # Antigravity CLI & Grok CLI root manifest (skills: "./skills", agents: "./agents", NO hooks key)
 ├── gemini-extension.json               # Gemini CLI manifest (contextFileName: "AGENTS.md")
 ├── .storyteller.json                   # Sanitized single-owner positioning & campaign ledger (shared: true by default)
-├── .gitignore                          # Excludes local scratch, logs, node_modules, /rustygraphify-out/, .sloptimize/, env files
+├── .gitignore                          # Excludes local scratch, logs, node_modules, /.crew/graph.json, /.propellerhead-graph/, /rustygraphify-out/, .sloptimize/, env files
 ├── favicon.ico                         # Multi-resolution 6-frame (16/32/48/64/128/256) ICO brand mark
 ├── .claude-plugin/
 │   ├── plugin.json                     # Claude Code manifest (hooks: ["./hooks/claude-hooks.json"])
@@ -101,7 +101,7 @@ StoryTeller/
 │   ├── cursor-hooks.json               # Cursor v1 hooks wiring (sessionStart, subagentStart, beforeSubmitPrompt, preToolUse)
 │   ├── cursor-adapter.js               # Cursor <-> native hook bridge (shell: false; exits 2 on PreToolUse deny)
 │   ├── activation.js                   # Standalone silent-standby, one-shot, /storyteller on, /crew on & env activation coordinator
-│   ├── tooling.js                      # Pure-fs/PATH tri-state SlopTimize (st) & RustyGraphify (graph-nav) probe (< 1ms, zero host paths)
+│   ├── tooling.js                      # Pure-fs/PATH tri-state SlopTimize (st) & CrewGraph (crew-graph) probe + Option A ownership handoff (< 1ms, zero host paths)
 │   ├── lib.js                          # Shared config, levels, personas, session state, stdin/stdout helpers, rules()
 │   ├── ensemble.js                     # 13-persona fallback + §4.5 dynamic registry, Layer 2 detectHarness(env), leader election & footer adaptation
 │   ├── ledger.js                       # Single-owner .storyteller.json, RT-GATE-01 multi-view censorship, inbox, wire & delta-brief builders
@@ -214,7 +214,7 @@ const CREW_PIPELINE_ORDER = [
   - `share [on|off]`
 
 ### 5.3 Tri-State Tooling Probe (`hooks/tooling.js`)
-- Pure-fs/PATH (`< 1ms`, zero subprocesses) probe for **SlopTimize (`st`)** and **RustyGraphify (`graph-nav`)** supporting tri-state modes `auto | enabled | disabled` (default `auto`).
+- Pure-fs/PATH (`< 1ms`, zero subprocesses) probe for **SlopTimize (`st`)** and **CrewGraph (`crew-graph`, `graph-nav`)** supporting tri-state modes `auto | enabled | disabled` (default `auto`). Checks `.crew/graph.json` first (with read-only legacy fallback to `.propellerhead-graph/graph.json` and `rustygraphify-out/graph.json`), locates `crew-graph` on `PATH` or user bin dirs (`$CREW_CONFIG_DIR/bin`, `~/.local/bin`, `~/.cargo/bin`) with fail-closed symlink checks, and yields graph ownership to `crew-flashmob` whenever `$CREW_CONFIG_DIR/graph-owner.json` or `.crew/graph.json` declares `"owner": "crew-flashmob"`.
 - **Runtime Precedence:** `ST_DISABLED=1` (hard off for `st`) > process env (`CREW_SLOPTIMIZE_MODE`, `CREW_GRAPH_NAVIGATION_MODE`) > persisted standalone config (`$CREW_CONFIG_DIR/personas/storyteller/config.json`) > Crew registry (`$CREW_CONFIG_DIR/registry.json`) > `'auto'`.
 - Emits a compact `TOOLING: st=... | graph-nav=...` directive in active `SessionStart`, `SubagentStart`, and one-shot/level-switch contexts using abstract `$CREW_SLOPTIMIZE_PROMPT` / `$CREW_GRAPH_NAVIGATION_PROMPT` references—never leaking raw host filesystem paths.
 

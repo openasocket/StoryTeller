@@ -59,7 +59,7 @@ Value-taking flags (`--harness`, `--harnesses`, `--antigravity-mode`, `--sloptim
 | `--antigravity-agents` | Shorthand for `--antigravity-mode=agents` (`4x` custom subagents). |
 | `--sloptimize[=auto\|enabled\|disabled]` / `--sloptimize <mode>` | Configure SlopTimize (`st`) command-prefixing policy (`enabled` when passed bare) and persist to `$CREW_CONFIG_DIR/personas/storyteller/config.json`. |
 | `--no-sloptimize` | Shorthand for `--sloptimize=disabled` (ordinary commands, zero `st` prefixing). |
-| `--graph-nav[=auto\|enabled\|disabled]` / `--graph-nav <mode>` | Configure RustyGraphify graph-navigation policy (`enabled` when passed bare) and persist to `$CREW_CONFIG_DIR/personas/storyteller/config.json`. |
+| `--graph-nav[=auto\|enabled\|disabled]` / `--graph-nav <mode>` | Configure CrewGraph (`crew-graph`) graph-navigation policy (`enabled` when passed bare) and persist to `$CREW_CONFIG_DIR/personas/storyteller/config.json`. |
 | `--no-graph-nav` | Shorthand for `--graph-nav=disabled`. |
 | `-h`, `--help` | Show CLI usage and exit. |
 
@@ -122,9 +122,10 @@ node scripts/install-tools.js --check --json
 npm run install:tools -- --dry-run
 node scripts/install-tools.js --dry-run --category all --json
 
-# Install core tools (lychee, lighthouse, jq) or all tools including html-validate
+# Install core tools (lychee, lighthouse, jq) or all tools including html-validate & crew-graph
 node scripts/install-tools.js --category core
 node scripts/install-tools.js --category all
+node scripts/install-tools.js --tools crew-graph
 node scripts/install-tools.js --tools lychee,jq --no-sudo
 ```
 
@@ -134,8 +135,11 @@ node scripts/install-tools.js --tools lychee,jq --no-sudo
 | `lighthouse` | `seo-perf` | Core | macOS / Linux / Windows: `npm` (`install -g lighthouse`, user-prefix aware on POSIX) | SEO, accessibility, and Core Web Vitals auditor |
 | `jq` | `data` | Core | macOS: `brew` · Linux: `apt`, `dnf`, `pacman`, `brew` · Windows: `winget`, `scoop`, `choco` | Deterministic JSON filtering for reports and attribution payloads |
 | `html-validate` | `markup` | Optional | macOS / Linux / Windows: `npm` (`install -g html-validate`, user-prefix aware on POSIX) | Optional HTML5 and semantic markup validator |
+| `crew-graph` | `graph` | Optional | macOS / Linux / Windows: SHA-256-verified prebuilt GitHub Release binary (`https://github.com/openasocket/crew-graph`) or `cargo install --git https://github.com/openasocket/crew-graph.git --locked crew-graph` | Standalone pure-Rust 25-language code-graph builder producing `.crew/graph.json` (`crew.code-graph.v1`); yields ownership to `crew-flashmob` when `$CREW_CONFIG_DIR/graph-owner.json` sets `"owner": "crew-flashmob"` |
 
-**Installer Flags:** `--check` / `--list`, `--dry-run`, `--category <links|seo-perf|data|markup|core|optional|all>`, `--tools <csv>`, `--platform <darwin|linux|win32>`, `--no-sudo` (skip Linux root package managers), `--fail-fast`, `--json` (`<= 8 KiB`).
+**Installer Flags:** `--check` / `--list`, `--dry-run`, `--category <links|seo-perf|data|markup|graph|core|optional|all>`, `--tools <csv>`, `--platform <darwin|linux|win32>`, `--no-sudo` (skip Linux root package managers), `--enclave` (offline/regulated mode; blocks network GitHub release downloads), `--fail-fast`, `--json` (`<= 8 KiB`).
+
+**Graph Ownership Handoff (Option A):** Solo StoryTeller installs `crew-graph` from `openasocket/crew-graph` and builds `.crew/graph.json` via `crew-graph build --json --owner storyteller --respect-owner`. When `CrewFlashMob` is installed and writes `"owner": "crew-flashmob"` to `$CREW_CONFIG_DIR/graph-owner.json`, StoryTeller defers `crew-graph` installation/writes to `crew-flashmob graph status|build|refresh` and reads `.crew/graph.json` read-only (with read-only legacy fallback to `.propellerhead-graph/graph.json` and `rustygraphify-out/graph.json`).
 
 **Bounded Runner ([`engine/cli-runner.js`](./engine/cli-runner.js)):** Invokes installed `lychee`, `lighthouse`, `jq`, or `html-validate` binaries on demand with `shell: false`, scrubbed child env, unconditional Chrome safety flags (`--headless=new`, `--no-sandbox`, `--use-mock-keychain`, `--password-store=basic`), cloud-metadata & `--enclave` remote URL blocking, `<= 8 KiB` compact JSON stdout, and raw output isolated to `.local/` (`--write-raw`) or `--out <path>`.
 
@@ -178,7 +182,7 @@ node connectors/cli.js --diff-files old-snapshot.html new-snapshot.html --json
 | `CREW_ANTIGRAVITY_MODE` | `skills` | Antigravity quota mode (`skills`/`1x` or `agents`/`4x`, plus aliases); CLI flags take precedence. |
 | `CREW_SLOPTIMIZE_MODE` | `auto` | SlopTimize (`st`) command-prefixing mode (`auto`, `enabled`, `disabled`); CLI flags take precedence. |
 | `ST_DISABLED` | *(unset)* | Set `ST_DISABLED=1` for a hard runtime opt-out of SlopTimize (`st`) command prefixing. |
-| `CREW_GRAPH_NAVIGATION_MODE` | `auto` | RustyGraphify graph-navigation mode (`auto`, `enabled`, `disabled`); CLI flags take precedence. |
+| `CREW_GRAPH_NAVIGATION_MODE` | `auto` | CrewGraph (`crew-graph`) graph-navigation mode (`auto`, `enabled`, `disabled`); CLI flags take precedence. |
 | `CREW_SLOPTIMIZE_PROMPT` | *(unset)* | Optional path to lazy-loaded `sloptimize.md` prompt (regular non-symlink file; also persisted by `install-all.js` when set). |
 | `CREW_GRAPH_NAVIGATION_PROMPT` | *(unset)* | Optional path to lazy-loaded `graph-navigation.md` prompt (regular non-symlink file; also persisted by `install-all.js` when set). |
 | `SLOP_SERVER_URL` | *(unset)* | When set alongside `st` on `PATH`, signals graph-server readiness during `auto` graph-navigation probing. |

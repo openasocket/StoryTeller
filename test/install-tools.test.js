@@ -2,9 +2,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { spawnSync } = require('node:child_process');
 
 const installTools = require('../scripts/install-tools');
@@ -159,11 +161,11 @@ test('cross-platform --check --json, --list --json, and --dry-run --json never s
       assert.equal(parsed.ok, true);
       assert.equal(parsed.platform, platform);
       assert.equal(parsed.dryRun, true);
-      assert.equal(parsed.summary.total, 4);
+      assert.equal(parsed.summary.total, 5);
       assert.equal(parsed.summary.installed, 0);
       assert.equal(parsed.summary.failed, 0);
       assert.equal(Array.isArray(parsed.results), true);
-      assert.equal(parsed.results.length, 4);
+      assert.equal(parsed.results.length, 5);
       for (const item of parsed.results) {
         assert.ok(
           ['skipped-installed', 'would-install', 'manual-required'].includes(item.status),
@@ -201,7 +203,7 @@ test('cross-platform --check --json, --list --json, and --dry-run --json never s
     assert.equal(spawnCalls, 0, `dryRun must not call spawnFn on ${platform}`);
     assert.equal(report.ok, true);
     assert.equal(report.dryRun, true);
-    assert.equal(report.summary.wouldInstall, 4);
+    assert.equal(report.summary.wouldInstall, 5);
     assert.equal(report.summary.installed, 0);
     assert.ok(Buffer.byteLength(JSON.stringify(report), 'utf8') <= MAX_COMPACT_BYTES);
   }
@@ -232,7 +234,7 @@ test('category/tool filtering and live cross-platform override guard work determ
   const optParsed = JSON.parse(optRes.stdout);
   assert.deepEqual(
     optParsed.results.map((r) => r.id),
-    ['html-validate']
+    ['html-validate', 'crew-graph']
   );
 
   const toolsRes = runNodeCli(
@@ -1406,4 +1408,212 @@ test('Phase 2.4 security regressions: env secrets/hooks, Chrome flag hardening, 
   };
   const cappedMulti = cliRunner.compactCliSummary(multibyteReport, MAX_COMPACT_BYTES - 1);
   assert.ok(Buffer.byteLength(`${JSON.stringify(cappedMulti)}\n`, 'utf8') <= MAX_COMPACT_BYTES);
+});
+
+// ============================================================================
+// 10. Option A: Standalone crew-graph SHA-256 release install & FlashMob deferral
+// ============================================================================
+
+function makeSingleFileTarGz(fileName, contentBuf) {
+  const header = Buffer.alloc(512, 0);
+  Buffer.from(fileName, 'utf8').copy(header, 0, 0, 100);
+  Buffer.from('0000755\0', 'ascii').copy(header, 100);
+  Buffer.from('0000000\0', 'ascii').copy(header, 108);
+  Buffer.from('0000000\0', 'ascii').copy(header, 116);
+  Buffer.from(`${contentBuf.length.toString(8).padStart(11, '0')}\0`, 'ascii').copy(header, 124);
+  Buffer.from('00000000000\0', 'ascii').copy(header, 136);
+  Buffer.from('        ', 'ascii').copy(header, 148);
+  header[156] = 0x30; // regular file '0'
+  Buffer.from('ustar\0', 'ascii').copy(header, 257);
+  Buffer.from('00', 'ascii').copy(header, 263);
+
+  let checksum = 0;
+  for (let i = 0; i < 512; i += 1) checksum += header[i];
+  Buffer.from(`${checksum.toString(8).padStart(6, '0')}\0 `, 'ascii').copy(header, 148);
+
+  const paddedSize = Math.ceil(contentBuf.length / 512) * 512;
+  const dataBlock = Buffer.alloc(paddedSize, 0);
+  contentBuf.copy(dataBlock, 0);
+  const trailer = Buffer.alloc(1024, 0);
+  return zlib.gzipSync(Buffer.concat([header, dataBlock, trailer]));
+}
+
+test('Option A solo crew-graph: SHA-256 prebuilt release install, cargo fallback, tamper/enclave/symlink refusal, and CrewFlashMob deferral', (t) => {
+  const { homeDir, workDir } = makeTempWorkspace(t, 'storyteller-crew-graph-');
+  const env = makeIsolatedEnv(homeDir, { PATH: '' });
+
+  // 1) Release assets match openasocket/crew-graph v0.1.0 naming across all 5 targets
+  for (const [plat, arch, expectedAsset] of [
+    ['darwin', 'arm64', 'crew-graph-aarch64-apple-darwin.tar.gz'],
+    ['darwin', 'x64', 'crew-graph-x86_64-apple-darwin.tar.gz'],
+    ['linux', 'x64', 'crew-graph-x86_64-unknown-linux-gnu.tar.gz'],
+    ['linux', 'arm64', 'crew-graph-aarch64-unknown-linux-gnu.tar.gz'],
+    ['win32', 'x64', 'crew-graph-x86_64-pc-windows-msvc.zip'],
+  ]) {
+    const asset = installTools.getCrewGraphReleaseAsset(plat, arch);
+    assert.ok(asset, `expected release asset for ${plat}:${arch}`);
+    assert.equal(asset.assetName, expectedAsset);
+    assert.equal(
+      asset.downloadUrl,
+      `https://github.com/openasocket/crew-graph/releases/latest/download/${expectedAsset}`
+    );
+    assert.equal(
+      asset.checksumsUrl,
+      'https://github.com/openasocket/crew-graph/releases/latest/download/SHA256SUMS.txt'
+    );
+  }
+
+  // 2) Solo --category graph & --tools crew-graph select github-release first, falling back to cargo on unsupported arch
+  const soloPlan = installTools.buildInstallPlan({
+    platform: 'darwin',
+    arch: 'arm64',
+    categories: ['graph'],
+    managers: {},
+    skipDetectInstalled: true,
+    includeDefaultDirs: false,
+    env,
+  });
+  assert.equal(soloPlan.ownedByFlashmob, false);
+  assert.equal(soloPlan.items.length, 1);
+  assert.equal(soloPlan.items[0].id, 'crew-graph');
+  assert.equal(soloPlan.items[0].action, 'install');
+  assert.equal(soloPlan.items[0].manager, 'github-release');
+
+  const cargoFallbackPlan = installTools.buildInstallPlan({
+    platform: 'linux',
+    arch: 'riscv64',
+    tools: ['crew-graph'],
+    managers: { cargo: '/usr/bin/cargo' },
+    skipDetectInstalled: true,
+    includeDefaultDirs: false,
+    env,
+  });
+  assert.equal(cargoFallbackPlan.items[0].action, 'install');
+  assert.equal(cargoFallbackPlan.items[0].manager, 'cargo');
+  assert.deepEqual(cargoFallbackPlan.items[0].args, [
+    'install',
+    '--git',
+    'https://github.com/openasocket/crew-graph.git',
+    '--locked',
+    'crew-graph',
+  ]);
+
+  // 3) Hermetic SHA-256-verified .tar.gz download -> verifies digest, extracts, places atomically into ~/.local/bin/crew-graph
+  const fakeBinary = Buffer.from('#!/bin/sh\necho crew-graph-ok\n', 'utf8');
+  const tarGzBuf = makeSingleFileTarGz('crew-graph', fakeBinary);
+  const validSha = crypto.createHash('sha256').update(tarGzBuf).digest('hex');
+  const asset = installTools.getCrewGraphReleaseAsset('darwin', 'arm64');
+  const sumsBuf = Buffer.from(`${validSha}  ${asset.assetName}\n`, 'utf8');
+
+  const report = installTools.executeInstallPlan(soloPlan, {
+    dryRun: false,
+    env,
+    fetchBufferFn: (url) => {
+      if (url.endsWith('/SHA256SUMS.txt')) return sumsBuf;
+      if (url.endsWith(`/${asset.assetName}`)) return tarGzBuf;
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+  assert.equal(report.ok, true);
+  assert.equal(report.summary.installed, 1);
+  assert.equal(report.results[0].status, 'installed');
+  assert.equal(report.results[0].sha256, validSha);
+  const expectedDest = path.join(homeDir, '.local', 'bin', 'crew-graph');
+  assert.equal(report.results[0].installedPath, expectedDest);
+  assert.deepEqual(fs.readFileSync(expectedDest), fakeBinary);
+
+  // 4) Tampered archive fails closed with SHA-256 mismatch
+  const tamperedHome = path.join(workDir, 'tampered-home');
+  fs.mkdirSync(tamperedHome, { recursive: true });
+  const tamperedEnv = makeIsolatedEnv(tamperedHome, { PATH: '' });
+  const badSums = Buffer.from(`${'0'.repeat(64)}  ${asset.assetName}\n`, 'utf8');
+  const tamperedReport = installTools.executeInstallPlan(soloPlan, {
+    dryRun: false,
+    env: tamperedEnv,
+    fetchBufferFn: (url) => (url.endsWith('/SHA256SUMS.txt') ? badSums : tarGzBuf),
+  });
+  assert.equal(tamperedReport.ok, false);
+  assert.equal(tamperedReport.results[0].status, 'failed');
+  assert.match(tamperedReport.results[0].error, /SHA-256 verification failed/i);
+  assert.equal(fs.existsSync(path.join(tamperedHome, '.local', 'bin', 'crew-graph')), false);
+
+  // 5) --enclave blocks network GitHub release download fail-closed
+  assert.throws(
+    () =>
+      installTools.installCrewGraphFromRelease({
+        platform: 'darwin',
+        arch: 'arm64',
+        env: tamperedEnv,
+        enclave: true,
+      }),
+    /enclave|offline/i
+  );
+
+  // 6) CrewFlashMob ownership deferral via $CREW_CONFIG_DIR/graph-owner.json
+  const flashmobCrewDir = path.join(homeDir, '.crew-owned');
+  fs.mkdirSync(flashmobCrewDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(flashmobCrewDir, 'graph-owner.json'),
+    JSON.stringify({ schemaVersion: 1, owner: 'crew-flashmob', version: '0.5.0' }),
+    'utf8'
+  );
+  const flashmobEnv = makeIsolatedEnv(homeDir, {
+    CREW_CONFIG_DIR: flashmobCrewDir,
+    PATH: '',
+  });
+  const deferredPlan = installTools.buildInstallPlan({
+    platform: 'darwin',
+    arch: 'arm64',
+    tools: ['crew-graph'],
+    managers: {},
+    skipDetectInstalled: true,
+    includeDefaultDirs: false,
+    env: flashmobEnv,
+  });
+  assert.equal(deferredPlan.ownedByFlashmob, true);
+  assert.equal(deferredPlan.deferredToFlashmob, 1);
+  assert.equal(deferredPlan.items[0].action, 'managed-by-flashmob');
+  assert.equal(deferredPlan.items[0].managedBy, 'crew-flashmob');
+  assert.equal(deferredPlan.items[0].command, 'crew-flashmob graph status');
+
+  let fetchCalls = 0;
+  const deferredReport = installTools.executeInstallPlan(deferredPlan, {
+    dryRun: false,
+    env: flashmobEnv,
+    fetchBufferFn: () => {
+      fetchCalls += 1;
+      throw new Error('must not fetch when crew-flashmob owns graph');
+    },
+  });
+  assert.equal(fetchCalls, 0);
+  assert.equal(deferredReport.ok, true);
+  assert.equal(deferredReport.ownedByFlashmob, true);
+  assert.equal(deferredReport.summary.deferredToFlashmob, 1);
+  assert.equal(deferredReport.results[0].status, 'deferred-to-flashmob');
+
+  // Spawned CLI reports deferral cleanly within <= 8192 bytes
+  const cliDefer = runNodeCli(INSTALL_TOOLS_CLI, ['--tools', 'crew-graph', '--json'], {
+    cwd: workDir,
+    env: flashmobEnv,
+  });
+  assert.equal(cliDefer.status, 0, cliDefer.stderr);
+  assert.ok(Buffer.byteLength(cliDefer.stdout, 'utf8') <= MAX_COMPACT_BYTES);
+  const cliDeferJson = JSON.parse(cliDefer.stdout);
+  assert.equal(cliDeferJson.ok, true);
+  assert.equal(cliDeferJson.ownedByFlashmob, true);
+  assert.equal(cliDeferJson.results[0].status, 'deferred-to-flashmob');
+
+  // 7) Symlinked $CREW_CONFIG_DIR/graph-owner.json fails closed (exit 2)
+  const symCrewDir = path.join(homeDir, '.crew-sym');
+  fs.mkdirSync(symCrewDir, { recursive: true });
+  fs.symlinkSync(
+    path.join(flashmobCrewDir, 'graph-owner.json'),
+    path.join(symCrewDir, 'graph-owner.json')
+  );
+  const symCli = runNodeCli(INSTALL_TOOLS_CLI, ['--check', '--tools', 'crew-graph', '--json'], {
+    cwd: workDir,
+    env: makeIsolatedEnv(homeDir, { CREW_CONFIG_DIR: symCrewDir, PATH: '' }),
+  });
+  assert.equal(symCli.status, 2);
+  assert.match(symCli.stderr, /symlink/i);
 });

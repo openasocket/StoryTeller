@@ -92,19 +92,23 @@ test('standalone instructions enforce validate-environment-first lazy-load contr
     ['skills/storyteller-copy/SKILL.md', copySkillRaw],
     ['agents/storyteller-auditor.md', auditorRaw],
   ]) {
-    // Graph navigation lazy-load contract
+    // Graph navigation lazy-load contract (Option A: standalone crew-graph + FlashMob deferral)
     assert.match(
       surfaceText,
       /skip\b.*non-code.*unconfigured/i,
       `${label} must explicitly skip on non-code tasks and unconfigured repos`
     );
     assert.ok(
-      surfaceText.includes('command -v st rustygraphify'),
-      `${label} must validate binaries via "command -v st rustygraphify"`
+      surfaceText.includes('command -v st crew-graph'),
+      `${label} must validate binaries via "command -v st crew-graph"`
     );
     assert.ok(
-      surfaceText.includes('test -f rustygraphify-out/graph.json'),
-      `${label} must validate local graph via "test -f rustygraphify-out/graph.json"`
+      surfaceText.includes('test -f .crew/graph.json'),
+      `${label} must validate local graph via "test -f .crew/graph.json"`
+    );
+    assert.ok(
+      surfaceText.includes('crew-flashmob graph refresh'),
+      `${label} must document CrewFlashMob ownership deferral via "crew-flashmob graph refresh"`
     );
     assert.ok(
       surfaceText.includes('st graph stats'),
@@ -130,6 +134,11 @@ test('standalone instructions enforce validate-environment-first lazy-load contr
       surfaceText,
       /skip cleanly/i,
       `${label} must instruct agents to skip cleanly when unconfigured or inactive`
+    );
+    assert.equal(
+      /rustygraphify/i.test(surfaceText),
+      false,
+      `${label} must not reference private rustygraphify`
     );
 
     // SlopTimize (`st`) tri-state contract
@@ -172,8 +181,8 @@ test('standalone instructions enforce validate-environment-first lazy-load contr
   const graphLine = sectionLines.find((l) => l.includes('graph-navigation.md')) || '';
   const slopLine = sectionLines.find((l) => l.includes('sloptimize.md')) || '';
   assert.ok(
-    graphLine.indexOf('command -v st rustygraphify') >= 0 &&
-      graphLine.indexOf('lazy-load') > graphLine.indexOf('command -v st rustygraphify'),
+    graphLine.indexOf('command -v st crew-graph') >= 0 &&
+      graphLine.indexOf('lazy-load') > graphLine.indexOf('command -v st crew-graph'),
     'AGENTS.md must require validating binaries BEFORE lazy-loading graph-navigation.md'
   );
   assert.ok(
@@ -190,16 +199,21 @@ test('committed persona instructions and runtime files contain zero eager full-g
   );
 
   // Full-guide runtime commands/headings that must stay in Crew's lazy-loaded prompts, never eagerly inlined
+  const legacyTool = ['rusty', 'graphify'].join('');
   const forbiddenEagerGuideTokens = [
     '## 2. Tool Routing',
     '## 3. Scope, Verification & Refresh',
     '## 2. Everyday Usage',
     '## 3. Recovery & Inspection',
-    'st rustygraphify query',
-    'st rustygraphify explain',
-    'st rustygraphify path',
-    'st rustygraphify stats',
-    'st rustygraphify scan',
+    'crew-graph query',
+    'crew-graph explain',
+    'crew-graph path',
+    'crew-graph scan',
+    `st ${legacyTool} query`,
+    `st ${legacyTool} explain`,
+    `st ${legacyTool} path`,
+    `st ${legacyTool} stats`,
+    `st ${legacyTool} scan`,
     'st search --no-graph',
     'st graph path',
     'st gain --graph-tools',
@@ -260,12 +274,18 @@ test('committed persona instructions and runtime files contain zero eager full-g
   // Matches concrete local paths (e.g. /Users/alice/..., /home/bob/..., C:\Users\...) while allowing abstract doc examples like /Users/...
   const concreteLocalPathRe =
     /(?:\/Users\/[A-Za-z0-9._-]+\/|\/home\/[A-Za-z0-9._-]+\/|[A-Za-z]:\\[A-Za-z0-9._-]+\\)/;
+  const privateLegacyUrl = ['openasocket/', 'rusty', 'graphify'].join('');
   for (const rel of committedFiles) {
     const raw = readText(rel);
     assert.equal(
       concreteLocalPathRe.test(raw),
       false,
       `Committed file ${rel} must not contain hardcoded local paths`
+    );
+    assert.equal(
+      raw.toLowerCase().includes(privateLegacyUrl),
+      false,
+      `Committed file ${rel} must not leak private legacy graph repo URL`
     );
   }
 
@@ -277,7 +297,7 @@ test('committed persona instructions and runtime files contain zero eager full-g
   );
 });
 
-test('.gitignore protects /rustygraphify-out/ (and .sloptimize/)', () => {
+test('.gitignore protects /.crew/graph.json, /.propellerhead-graph/, /rustygraphify-out/, and .sloptimize/', (t) => {
   const gitignoreRaw = readText('.gitignore');
   const entries = gitignoreRaw
     .replace(/\r\n/g, '\n')
@@ -286,13 +306,43 @@ test('.gitignore protects /rustygraphify-out/ (and .sloptimize/)', () => {
     .filter((line) => line.length > 0 && !line.startsWith('#'));
 
   assert.ok(
+    entries.includes('/.crew/graph.json'),
+    '.gitignore must include exact entry "/.crew/graph.json"'
+  );
+  assert.ok(
+    entries.includes('/.propellerhead-graph/'),
+    '.gitignore must include exact entry "/.propellerhead-graph/"'
+  );
+  assert.ok(
     entries.includes('/rustygraphify-out/'),
-    '.gitignore must include exact entry "/rustygraphify-out/"'
+    '.gitignore must keep legacy "/rustygraphify-out/" protected'
   );
   assert.ok(
     entries.includes('.sloptimize/'),
     '.gitignore must keep ".sloptimize/" protected'
   );
+
+  // Verify via git check-ignore that .crew/graph.json is ignored while tracked .crew/universe-links.json is NOT
+  const tmpRepo = makeTempDir(t, 'st-gitignore-');
+  const initRes = spawnSync('git', ['init', '-q'], { cwd: tmpRepo, encoding: 'utf8' });
+  if (initRes.status === 0) {
+    fs.copyFileSync(path.join(ROOT, '.gitignore'), path.join(tmpRepo, '.gitignore'));
+    assert.equal(
+      spawnSync('git', ['check-ignore', '-q', '.crew/graph.json'], { cwd: tmpRepo }).status,
+      0,
+      '.crew/graph.json must be gitignored'
+    );
+    assert.equal(
+      spawnSync('git', ['check-ignore', '-q', '.propellerhead-graph/graph.json'], { cwd: tmpRepo }).status,
+      0,
+      '.propellerhead-graph/graph.json must be gitignored'
+    );
+    assert.equal(
+      spawnSync('git', ['check-ignore', '-q', '.crew/universe-links.json'], { cwd: tmpRepo }).status,
+      1,
+      '.crew/universe-links.json must remain tracked (not ignored)'
+    );
+  }
 });
 
 test('install-all.js parses --sloptimize and --graph-nav CLI flags and rejects invalid values fail-closed', (t) => {
@@ -530,7 +580,7 @@ test('standalone runtime enforces environment-validated lazy-load for sloptimize
   const promptDir = makeTempDir(t, 'st-runtime-prompts-');
 
   writeExecutableStub(fullBin, 'st');
-  writeExecutableStub(fullBin, 'rustygraphify');
+  writeExecutableStub(fullBin, 'crew-graph');
   const sloptimizePrompt = path.join(promptDir, 'sloptimize.md');
   const graphPrompt = path.join(promptDir, 'graph-navigation.md');
   fs.writeFileSync(sloptimizePrompt, '# SlopTimize guide\n', 'utf8');
@@ -568,7 +618,7 @@ test('standalone runtime enforces environment-validated lazy-load for sloptimize
   assert.equal(enabledAbsent.sloptimizeActive, false);
   assert.equal(enabledAbsent.graphNavigationActive, false);
 
-  // Case C: auto + st & rustygraphify on PATH, plain repo without graph -> st active, graph-nav inactive
+  // Case C: auto + st & crew-graph on PATH, plain repo without graph -> st active, graph-nav inactive
   const stOnlyState = tooling.resolveRuntimeToolingState(repo, { ...baseEnv, PATH: fullBin });
   assert.equal(stOnlyState.sloptimizeActive, true);
   assert.equal(stOnlyState.sloptimizePromptPath, sloptimizePrompt);
@@ -578,17 +628,24 @@ test('standalone runtime enforces environment-validated lazy-load for sloptimize
   assert.match(stOnlyLine, /st=active\(auto; use st, lazy-load \$CREW_SLOPTIMIZE_PROMPT on demand\)/);
   assert.match(stOnlyLine, /graph-nav=off\(unconfigured; ordinary reads\)/);
 
-  // Case D: auto + st & rustygraphify on PATH + rustygraphify-out/graph.json -> BOTH active, ZERO raw host paths in rendered context
-  fs.mkdirSync(path.join(repo, 'rustygraphify-out'), { recursive: true });
-  fs.writeFileSync(path.join(repo, 'rustygraphify-out', 'graph.json'), '{}', 'utf8');
+  // Case D: auto + st & crew-graph on PATH + .crew/graph.json -> BOTH active, ZERO raw host paths in rendered context
+  fs.mkdirSync(path.join(repo, '.crew'), { recursive: true });
+  fs.writeFileSync(
+    path.join(repo, '.crew', 'graph.json'),
+    JSON.stringify({ schema: 'crew.code-graph.v1', owner: 'storyteller', nodes: [], edges: [] }),
+    'utf8'
+  );
   const bothActive = tooling.resolveRuntimeToolingState(repo, { ...baseEnv, PATH: fullBin });
   assert.equal(bothActive.sloptimizeActive, true);
   assert.equal(bothActive.graphNavigationActive, true);
+  assert.equal(bothActive.probe.hasCrewGraph, true);
+  assert.equal(bothActive.probe.worktreeGraphPath, '.crew/graph.json');
+  assert.equal(bothActive.probe.ownedByFlashmob, false);
   assert.equal(bothActive.sloptimizePromptPath, sloptimizePrompt);
   assert.equal(bothActive.graphNavigationPromptPath, graphPrompt);
   const bothLine = tooling.formatStandaloneToolingContext(repo, { ...baseEnv, PATH: fullBin });
   assert.match(bothLine, /st=active\(auto; use st, lazy-load \$CREW_SLOPTIMIZE_PROMPT on demand\)/);
-  assert.match(bothLine, /graph-nav=active\(auto,st\+rustygraphify; lazy-load \$CREW_GRAPH_NAVIGATION_PROMPT\)/);
+  assert.match(bothLine, /graph-nav=active\(auto,st\+crew-graph; lazy-load \$CREW_GRAPH_NAVIGATION_PROMPT\)/);
   assert.equal(bothLine.includes(promptDir), false, 'rendered context must never leak raw host prompt path');
   assert.equal(/(?:\/Users\/|\/home\/|[A-Za-z]:\\)/.test(bothLine), false, 'rendered context must have zero local paths');
 
@@ -654,7 +711,156 @@ test('standalone runtime enforces environment-validated lazy-load for sloptimize
     assert.equal(res.status, 0, `${hookScript} failed: ${res.stderr}`);
     const ctx = JSON.parse(res.stdout).hookSpecificOutput.additionalContext;
     assert.match(ctx, /st=off\(ST_DISABLED=1; ordinary commands, zero st prefix\)/);
-    assert.match(ctx, /graph-nav=active\(auto,st\+rustygraphify; lazy-load \$CREW_GRAPH_NAVIGATION_PROMPT\)/);
+    assert.match(ctx, /graph-nav=active\(auto,st\+crew-graph; lazy-load \$CREW_GRAPH_NAVIGATION_PROMPT\)/);
     assert.equal(/(?:\/Users\/|\/home\/|[A-Za-z]:\\)/.test(ctx), false, `${hookScript} must never emit local paths`);
   }
+});
+
+test('Option A graph discovery precedence, solo crew-graph args, FlashMob ownership handoff, and symlink rejection', (t) => {
+  const home = makeTempDir(t, 'st-optA-home-');
+  const crewDir = path.join(home, 'crew-config');
+  const repo = makeTempDir(t, 'st-optA-repo-');
+  const binDir = makeTempDir(t, 'st-optA-bin-');
+
+  // 1. Solo crew-graph build argv always enforces --owner storyteller --respect-owner
+  assert.deepEqual(tooling.buildCrewGraphArgs('build'), [
+    'build',
+    '--json',
+    '--owner',
+    'storyteller',
+    '--respect-owner',
+  ]);
+  assert.deepEqual(tooling.buildCrewGraphArgs('stats', ['--json']), ['stats', '--json']);
+
+  // 2. Fallback user-space detection in ~/.local/bin/crew-graph and $CREW_CONFIG_DIR/bin/crew-graph
+  const localBinDir = path.join(home, '.local', 'bin');
+  fs.mkdirSync(localBinDir, { recursive: true });
+  const localCrewGraph = path.join(
+    localBinDir,
+    process.platform === 'win32' ? 'crew-graph.exe' : 'crew-graph'
+  );
+  fs.writeFileSync(localCrewGraph, process.platform === 'win32' ? 'MZ' : '#!/bin/sh\nexit 0\n', {
+    mode: 0o755,
+  });
+  if (process.platform !== 'win32') fs.chmodSync(localCrewGraph, 0o755);
+
+  const isolatedEnv = { HOME: home, USERPROFILE: home, CREW_CONFIG_DIR: crewDir, PATH: '' };
+  assert.equal(tooling.findCrewGraphExecutable(isolatedEnv), path.resolve(localCrewGraph));
+
+  // 3. Symlinked fallback binary is rejected fail-closed
+  const symHome = makeTempDir(t, 'st-optA-symhome-');
+  const symLocalBin = path.join(symHome, '.local', 'bin');
+  fs.mkdirSync(symLocalBin, { recursive: true });
+  fs.symlinkSync(
+    localCrewGraph,
+    path.join(symLocalBin, process.platform === 'win32' ? 'crew-graph.exe' : 'crew-graph')
+  );
+  assert.equal(
+    tooling.findCrewGraphExecutable({
+      HOME: symHome,
+      USERPROFILE: symHome,
+      CREW_CONFIG_DIR: path.join(symHome, 'crew'),
+      PATH: '',
+    }),
+    null
+  );
+
+  // 4. Read-only legacy fallback order: rustygraphify-out -> .propellerhead-graph -> .crew/graph.json
+  const legacyDir = path.join(repo, 'rustygraphify-out');
+  fs.mkdirSync(legacyDir, { recursive: true });
+  fs.writeFileSync(path.join(legacyDir, 'graph.json'), '{"nodes":[],"links":[]}', 'utf8');
+  assert.equal(tooling.detectWorktreeGraph(repo).path, 'rustygraphify-out/graph.json');
+  assert.equal(tooling.detectWorktreeGraph(repo).legacy, true);
+
+  const propDir = path.join(repo, '.propellerhead-graph');
+  fs.mkdirSync(propDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(propDir, 'graph.json'),
+    '{"schema":"propellerhead.code-graph.v1","nodes":[],"edges":[]}',
+    'utf8'
+  );
+  assert.equal(tooling.detectWorktreeGraph(repo).path, '.propellerhead-graph/graph.json');
+
+  const crewGraphDir = path.join(repo, '.crew');
+  fs.mkdirSync(crewGraphDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(crewGraphDir, 'graph.json'),
+    '{"schema":"crew.code-graph.v1","owner":"storyteller","nodes":[],"edges":[]}',
+    'utf8'
+  );
+  assert.equal(tooling.detectWorktreeGraph(repo).path, '.crew/graph.json');
+  assert.equal(tooling.detectWorktreeGraph(repo).legacy, false);
+
+  // 5. Symlinked .crew/graph.json is rejected fail-closed (never trusted)
+  const symRepo = makeTempDir(t, 'st-optA-symrepo-');
+  fs.mkdirSync(path.join(symRepo, '.crew'), { recursive: true });
+  fs.symlinkSync(path.join(crewGraphDir, 'graph.json'), path.join(symRepo, '.crew', 'graph.json'));
+  assert.equal(tooling.detectWorktreeGraph(symRepo), null);
+
+  // 6. CrewFlashMob ownership handoff via $CREW_CONFIG_DIR/graph-owner.json
+  fs.mkdirSync(crewDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(crewDir, 'graph-owner.json'),
+    JSON.stringify({ schemaVersion: 1, owner: 'crew-flashmob', version: '0.5.0' }),
+    'utf8'
+  );
+  const ownership = tooling.resolveGraphOwnership(repo, isolatedEnv);
+  assert.equal(ownership.ownedByFlashmob, true);
+  assert.equal(ownership.effectiveOwner, 'crew-flashmob');
+  assert.equal(ownership.readOnlyForStoryteller, true);
+  assert.equal(ownership.recommendedBuildCommand, 'crew-flashmob graph refresh');
+
+  const flashmobLine = tooling.formatStandaloneToolingContext(repo, isolatedEnv);
+  assert.match(flashmobLine, /graph-nav=active\(auto,crew-graph,owner=crew-flashmob read-only; lazy-load/);
+  assert.equal(/(?:\/Users\/|\/home\/|[A-Za-z]:\\)/.test(flashmobLine), false);
+
+  // 7. Symlinked $CREW_CONFIG_DIR/graph-owner.json fails closed
+  const symCrewDir = makeTempDir(t, 'st-optA-symcrew-');
+  fs.symlinkSync(path.join(crewDir, 'graph-owner.json'), path.join(symCrewDir, 'graph-owner.json'));
+  const symOwner = tooling.readGraphOwner(
+    { HOME: home, USERPROFILE: home, CREW_CONFIG_DIR: symCrewDir },
+    { strict: false }
+  );
+  assert.equal(symOwner.symlinkRejected, true);
+  assert.equal(symOwner.ownedByFlashmob, false);
+  assert.throws(
+    () =>
+      tooling.readGraphOwner(
+        { HOME: home, USERPROFILE: home, CREW_CONFIG_DIR: symCrewDir },
+        { strict: true }
+      ),
+    /symlink/i
+  );
+
+  // 8. Worktree .crew/graph.json with owner: "crew-flashmob" also enforces read-only deferral
+  const repoOnlyOwner = makeTempDir(t, 'st-optA-repoowner-');
+  fs.mkdirSync(path.join(repoOnlyOwner, '.crew'), { recursive: true });
+  fs.writeFileSync(
+    path.join(repoOnlyOwner, '.crew', 'graph.json'),
+    JSON.stringify({ schema: 'crew.code-graph.v1', owner: 'crew-flashmob', nodes: [], edges: [] }),
+    'utf8'
+  );
+  const repoOwnership = tooling.resolveGraphOwnership(repoOnlyOwner, {
+    HOME: home,
+    USERPROFILE: home,
+    CREW_CONFIG_DIR: path.join(home, 'empty-crew-cfg'),
+  });
+  assert.equal(repoOwnership.ownedByFlashmob, true);
+  assert.equal(repoOwnership.recommendedBuildCommand, 'crew-flashmob graph refresh');
+
+  // 9. Read-only legacy fallback activates when ONLY legacy rustygraphify + rustygraphify-out/graph.json exist
+  writeExecutableStub(binDir, 'rustygraphify');
+  const legacyOnlyRepo = makeTempDir(t, 'st-optA-legacyrepo-');
+  fs.mkdirSync(path.join(legacyOnlyRepo, 'rustygraphify-out'), { recursive: true });
+  fs.writeFileSync(path.join(legacyOnlyRepo, 'rustygraphify-out', 'graph.json'), '{}', 'utf8');
+  const legacyEnv = {
+    HOME: makeTempDir(t, 'st-optA-nohome-'),
+    CREW_CONFIG_DIR: path.join(home, 'empty-crew-cfg'),
+    PATH: binDir,
+  };
+  const legacyProbe = tooling.probeToolingEnvironment(legacyOnlyRepo, legacyEnv);
+  assert.equal(legacyProbe.hasCrewGraph, false);
+  assert.equal(legacyProbe.hasLegacyRustyGraphify, true);
+  assert.equal(legacyProbe.worktreeGraphPath, 'rustygraphify-out/graph.json');
+  assert.equal(legacyProbe.isGraphReady, true);
 });

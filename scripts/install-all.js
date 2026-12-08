@@ -2035,7 +2035,7 @@ function formatUsage() {
     '  --sloptimize[=auto|enabled|disabled]',
     '  --no-sloptimize                    Disable SlopTimize (st) command prefixing',
     '  --graph-nav[=auto|enabled|disabled]',
-    '  --no-graph-nav                     Disable RustyGraphify graph navigation',
+    '  --no-graph-nav                     Disable CrewGraph (crew-graph) graph navigation',
     '  -h, --help                         Show this help message',
   ].join('\n');
 }
