@@ -21,9 +21,9 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/version-v0.2.1%20%C2%B7%20AGPL--3.0-111827?style=flat-square&labelColor=1f2937" alt="Version v0.2.1 · AGPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/version-v0.2.2%20%C2%B7%20AGPL--3.0-111827?style=flat-square&labelColor=1f2937" alt="Version v0.2.2 · AGPL-3.0"></a>
   <a href="INSTALL.md"><img src="https://img.shields.io/badge/harnesses-9%20supported-1d4ed8?style=flat-square&labelColor=111827" alt="9 harnesses supported"></a>
-  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-144%20passing-0f766e?style=flat-square&labelColor=111827" alt="144 tests passing"></a>
+  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-146%20passing-0f766e?style=flat-square&labelColor=111827" alt="146 tests passing"></a>
   <a href="AGENTS.md"><img src="https://img.shields.io/badge/gates-Differentiated%20%C2%B7%20Proof--Backed%20%C2%B7%20Attribution--Wired-b45309?style=flat-square&labelColor=111827" alt="Gates: Differentiated · Proof-Backed · Attribution-Wired"></a>
   <a href="CREW_PROTOCOL.md"><img src="https://img.shields.io/badge/memory-3--Tier%20%C2%B7%20Compartment%20Wall%20%C2%B7%20Anti--Poisoning-4338ca?style=flat-square&labelColor=111827" alt="3-Tier Memory · Compartment Wall · Anti-Poisoning"></a>
 </p>
@@ -273,7 +273,7 @@ Attribution signal: install_all_completed wired via utm_campaign=storyteller_v01
 node scripts/install-all.js --dry-run --json
 ```
 
-Emits a structured JSON sync report without writing to disk—containing `version` (`"0.2.1"`), `platform`, `dryRun: true`, `mirrorSkills`, `autoPullResult`, `selectedHarnesses`, `antigravityMode` (`"skills"` by default), per-harness `results` across all 9 harnesses, `registry` (`crew-persona.json` §4.5 validation), and resolved `tooling` policy (`sloptimize` and `graphNavigation`).
+Emits a structured JSON sync report without writing to disk—containing `version` (`"0.2.2"`), `platform`, `dryRun: true`, `mirrorSkills`, `autoPullResult`, `selectedHarnesses`, `antigravityMode` (`"skills"` by default), per-harness `results` across all 9 harnesses, `registry` (`crew-persona.json` §4.5 validation), and resolved `tooling` policy (`sloptimize` and `graphNavigation`).
 
 ---
 
@@ -283,7 +283,7 @@ Emits a structured JSON sync report without writing to disk—containing `versio
 npm test   # runs: node --test test/*.test.js
 ```
 
-**143 tests passing across 15 zero-dependency `node:test` suites:**
+**146 tests passing across 15 zero-dependency `node:test` suites:**
 - [`test/activation.test.js`](./test/activation.test.js) — Silent standby default, one-shot `/storyteller <prompt>`, session toggles, `/crew` lazy relevance-gated activation, `disable-model-invocation: true`
 - [`test/antigravity-mode.test.js`](./test/antigravity-mode.test.js) — Reversible `1x` skills ↔ `4x` agents round-trip, manifest `"agents"` stripping/restoration, symlink & oversized-file fail-closed guards
 - [`test/assets-xml.test.js`](./test/assets-xml.test.js) — Strict XML validation of all 21 `assets/*.svg` files, 512×512 serrated tax-stamp seal PNG/SVG parity & transparency checks, XML escaping, safe target symlink guards
@@ -308,7 +308,7 @@ npm test   # runs: node --test test/*.test.js
 - **Enclave & Anti-Poisoning Isolation ([`hooks/memory.js`](./hooks/memory.js)):** Compliance Compartment Wall isolates regulated enclaves (`cmmc`, `finsec`, `hipaa`, `regulated`) from commercial/global stores; Memory Write Authority blocks untrusted payloads (`<untrusted_*_data>`) from mutating `preferences` or `learned-skills`.
 - **Shell-Free Hardened Installer ([`scripts/install-all.js`](./scripts/install-all.js)):** `shell: false` unconditionally, RT-GATE-10 Windows `.cmd`/`.bat` shim resolution to verified directory-contained Node entrypoints via `process.execPath` (rejecting `.ps1`/`.vbs`/`.js`/`.jse`/`.wsf`/`.wsh`/`.hta`), comment/multiline-safe TOML mergers, and per-harness error isolation.
 
-*Archive note: [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](./.maestro/playbooks/2026-11-23-StoryTeller-Build/) preserves the completed v0.1.0 bootstrap build playbooks archive; [`SPEC.md`](./SPEC.md) and [`CREW_PROTOCOL.md`](./CREW_PROTOCOL.md) document the current v0.2.1 architecture.*
+*Archive note: [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](./.maestro/playbooks/2026-11-23-StoryTeller-Build/) preserves the completed v0.1.0 bootstrap build playbooks archive; [`SPEC.md`](./SPEC.md) and [`CREW_PROTOCOL.md`](./CREW_PROTOCOL.md) document the current v0.2.2 architecture.*
 
 ---
 

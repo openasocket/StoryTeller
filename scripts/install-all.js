@@ -209,7 +209,7 @@ function assertSafePluginId(value, label = 'pluginId') {
   return value;
 }
 
-function assertSafeVersion(value, fallback = '0.2.1') {
+function assertSafeVersion(value, fallback = '0.2.2') {
   const raw = typeof value === 'string' ? value.trim() : '';
   if (!raw || !SAFE_VERSION_RE.test(raw) || raw.includes('..') || raw.includes('/') || raw.includes('\\')) {
     return fallback;
@@ -245,9 +245,9 @@ function readCurrentVersion() {
       ROOT
     );
     const pkg = parseJsonPlainObject(raw, 'package.json');
-    return assertSafeVersion(pkg.version, '0.2.1');
+    return assertSafeVersion(pkg.version, '0.2.2');
   } catch {
-    return '0.2.1';
+    return '0.2.2';
   }
 }
 
@@ -1289,7 +1289,7 @@ function pruneSupersededCaches(arg1 = {}, arg2, arg3) {
 
   const env = opts.env || process.env;
   const home = opts.home || getHomeDir(env);
-  const version = assertSafeVersion(opts.version || readCurrentVersion(), '0.2.1');
+  const version = assertSafeVersion(opts.version || readCurrentVersion(), '0.2.2');
   const id = assertSafePluginId(opts.pluginId || PLUGIN_ID, 'pluginId');
   const preferredGrokFolder = opts.grokCanonicalFolder || null;
   const targetSet =
