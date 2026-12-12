@@ -1,6 +1,6 @@
 {
   "name": "storyteller",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "Strategic marketing, differentiated positioning, proof-backed narratives, and attribution-wired launch funnels for the Crew Universe Growth Squad.",
   "license": "AGPL-3.0-only",
@@ -56,6 +56,8 @@
     "lint:attribution": "node engine/attribution-lint.js",
     "check:tools": "node scripts/install-tools.js --check",
     "install:tools": "node scripts/install-tools.js",
-    "check:connectors": "node connectors/cli.js --status --json"
+    "check:connectors": "node connectors/cli.js --status --json",
+    "update:status": "node lib/auto-update.js status --json",
+    "update:check": "node lib/auto-update.js check"
   }
 }

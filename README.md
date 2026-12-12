@@ -21,9 +21,9 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/version-v0.2.3%20%C2%B7%20AGPL--3.0-111827?style=flat-square&labelColor=1f2937" alt="Version v0.2.3 · AGPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/version-v0.2.4%20%C2%B7%20AGPL--3.0-111827?style=flat-square&labelColor=1f2937" alt="Version v0.2.4 · AGPL-3.0"></a>
   <a href="INSTALL.md"><img src="https://img.shields.io/badge/harnesses-9%20supported-1d4ed8?style=flat-square&labelColor=111827" alt="9 harnesses supported"></a>
-  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-147%20passing-0f766e?style=flat-square&labelColor=111827" alt="147 tests passing"></a>
+  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-155%20passing-0f766e?style=flat-square&labelColor=111827" alt="155 tests passing"></a>
   <a href="AGENTS.md"><img src="https://img.shields.io/badge/gates-Differentiated%20%C2%B7%20Proof--Backed%20%C2%B7%20Attribution--Wired-b45309?style=flat-square&labelColor=111827" alt="Gates: Differentiated · Proof-Backed · Attribution-Wired"></a>
   <a href="CREW_PROTOCOL.md"><img src="https://img.shields.io/badge/memory-3--Tier%20%C2%B7%20Compartment%20Wall%20%C2%B7%20Anti--Poisoning-4338ca?style=flat-square&labelColor=111827" alt="3-Tier Memory · Compartment Wall · Anti-Poisoning"></a>
 </p>
@@ -273,7 +273,7 @@ Attribution signal: install_all_completed wired via utm_campaign=storyteller_v01
 node scripts/install-all.js --dry-run --json
 ```
 
-Emits a structured JSON sync report without writing to disk—containing `version` (`"0.2.3"`), `platform`, `dryRun: true`, `mirrorSkills`, `autoPullResult`, `selectedHarnesses`, `antigravityMode` (`"skills"` by default), per-harness `results` across all 9 harnesses, `registry` (`crew-persona.json` §4.5 validation), and resolved `tooling` policy (`sloptimize` and `graphNavigation`).
+Emits a structured JSON sync report without writing to disk—containing `version` (`"0.2.4"`), `platform`, `dryRun: true`, `mirrorSkills`, `autoPullResult`, `selectedHarnesses`, `antigravityMode` (`"skills"` by default), per-harness `results` across all 9 harnesses, `registry` (`crew-persona.json` §4.5 validation), and resolved `tooling` policy (`sloptimize` and `graphNavigation`).
 
 ---
 
@@ -283,11 +283,12 @@ Emits a structured JSON sync report without writing to disk—containing `versio
 npm test   # runs: node --test test/*.test.js
 ```
 
-**147 tests passing across 15 zero-dependency `node:test` suites:**
+**155 tests passing across 16 zero-dependency `node:test` suites:**
 - [`test/activation.test.js`](./test/activation.test.js) — Silent standby default, one-shot `/storyteller <prompt>`, session toggles, `/crew` lazy relevance-gated activation, `disable-model-invocation: true`
 - [`test/antigravity-mode.test.js`](./test/antigravity-mode.test.js) — Reversible `1x` skills ↔ `4x` agents round-trip, manifest `"agents"` stripping/restoration, symlink & oversized-file fail-closed guards
 - [`test/assets-xml.test.js`](./test/assets-xml.test.js) — Strict XML validation of all 21 `assets/*.svg` files, 512×512 serrated tax-stamp seal PNG/SVG parity & transparency checks, XML escaping, safe target symlink guards
 - [`test/attribution-lint.test.js`](./test/attribution-lint.test.js) — Internal `utm_*` pollution, UTM key/value hygiene & `.storyteller.json` `utmCampaign` parity, HTML CTA `data-event` / `data-ph-capture-attribute` matching, symlink/protected-output fail-closed guards, `<= 8 KiB` JSON stdout cap
+- [`test/auto-update.test.js`](./test/auto-update.test.js) — Solo-mode daily (24h) auto-update: CrewFlashMob deferral (`deferred_to_flashmob`), atomic `0o600` state & `wx` 5m stale lockfile, Crew Desktop / enclave / dirty-worktree guards, HTTPS & hardened-git clone verification, and 0-byte hook wiring
 - [`test/connectors.test.js`](./test/connectors.test.js) — All 4 read-only connector templates, `INV-16` embedded-secret & mutating-action rejections, enclave fail-closed blocks, `<untrusted_external_human_data>` breakout/smuggling/ANSI/secret defenses, Wayback CDX SSRF defenses, offline `--diff-files`
 - [`test/context-cost-guardrails.test.js`](./test/context-cost-guardrails.test.js) — Standby context-cost & security regressions: skill `description <= 140` UTF-8 bytes & `allow_implicit_invocation: false`, `<= 24 KiB` file cap with zero inline dataset blobs, `0`-byte standby stdout across hooks, static `shell: false` / zero-leak checks, Chrome keychain flags, repo-relative `crew-persona.json` `"tooling"` paths
 - [`test/copy-seo-lint.test.js`](./test/copy-seo-lint.test.js) — Offline datasets loader & SHA-256 verification, readability/anti-slop/Foundry fallback, `INV-DC-10` regulated copy lock, OG/Twitter/JSON-LD `schema-org-vocab`, heading & local link checks, 5-second clarity/AEO scorer, and `claim-parity.js` vaporware & `rainmakerInboxProposals` verification
@@ -306,9 +307,10 @@ npm test   # runs: node --test test/*.test.js
 - **Standby Context-Cost & Zero-Byte Hook Guardrails ([`test/context-cost-guardrails.test.js`](./test/context-cost-guardrails.test.js)):** Enforces single-line skill `description <= 140` UTF-8 bytes, `disable-model-invocation: true`, `allow_implicit_invocation: false`, `<= 24 KiB` file caps across `skills/`, `agents/`, `rules/`, and `AGENTS.md` with zero inline dataset blobs, `0`-byte standby stdout from hooks, Chrome `--use-mock-keychain` + `--password-store=basic`, and `shell: false` / zero-leak checks across `engine/`, `connectors/`, and `scripts/install-tools.js`.
 - **Fail-Closed `PreToolUse` Gatekeeper ([`hooks/guard.js`](./hooks/guard.js), [`hooks/ledger.js`](./hooks/ledger.js)):** Multi-view RT-GATE-01 censorship (raw, NFKC normalized, JSON-unescaped, URL-decoded, Base64-decoded), immutable `.ai-audit/` VIBES and `.crew.json` write-protection, isolation of all 12 built-in + dynamic `$CREW_CONFIG_DIR/registry/personas/*.json` sibling stores, `EL-01` symlink `realpathSync` & `ln`-source checks, and `EL-04` `full`+`paranoid` unsafe-shell/TLS and generic literal credential blocking (covering Claude, Cursor, Codex `apply_patch`, and Grok tools).
 - **Enclave & Anti-Poisoning Isolation ([`hooks/memory.js`](./hooks/memory.js)):** Compliance Compartment Wall isolates regulated enclaves (`cmmc`, `finsec`, `hipaa`, `regulated`) from commercial/global stores; Memory Write Authority blocks untrusted payloads (`<untrusted_*_data>`) from mutating `preferences` or `learned-skills`.
+- **Solo-Mode Daily Auto-Update ([`lib/auto-update.js`](./lib/auto-update.js)):** Zero-token 24-hour solo updater (`$CREW_CONFIG_DIR/auto-update/storyteller.json`, `0o600`, exclusive `wx` lockfile with 5m stale guard) that defers cleanly to CrewFlashMob's 8h updater (`deferred_to_flashmob`) when installed, hard-blocks under `CREW_APP=1` / `CREW_ENCLAVE=1` / `CREW_NO_NETWORK=1`, preserves dirty local git worktrees, and emits `0` extra stdout bytes from hooks.
 - **Shell-Free Hardened Installer ([`scripts/install-all.js`](./scripts/install-all.js)):** `shell: false` unconditionally, RT-GATE-10 Windows `.cmd`/`.bat` shim resolution to verified directory-contained Node entrypoints via `process.execPath` (rejecting `.ps1`/`.vbs`/`.js`/`.jse`/`.wsf`/`.wsh`/`.hta`), comment/multiline-safe TOML mergers, and per-harness error isolation.
 
-*Archive note: [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](./.maestro/playbooks/2026-11-23-StoryTeller-Build/) preserves the completed v0.1.0 bootstrap build playbooks archive; [`SPEC.md`](./SPEC.md) and [`CREW_PROTOCOL.md`](./CREW_PROTOCOL.md) document the current v0.2.3 architecture.*
+*Archive note: [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](./.maestro/playbooks/2026-11-23-StoryTeller-Build/) preserves the completed v0.1.0 bootstrap build playbooks archive; [`SPEC.md`](./SPEC.md) and [`CREW_PROTOCOL.md`](./CREW_PROTOCOL.md) document the current v0.2.4 architecture.*
 
 ---
 

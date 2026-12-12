@@ -54,6 +54,7 @@ const {
   resetMemoryStore,
   formatMemoryInspector,
 } = require('./memory');
+const { maybeSpawnBackgroundUpdateCheck } = require('../lib/auto-update');
 
 function parseMemoryArgs(argStr) {
   const trimmed = String(argStr || '').trim();
@@ -480,6 +481,9 @@ function _handleActivatedPrompt(input, env = process.env) {
 
   // 3. One-shot ("onesie-twosie") task invocation: /<id> <prompt>
   if (typeof cmd === 'object' && cmd.action === 'oneshot') {
+    try {
+      maybeSpawnBackgroundUpdateCheck({ env: safeEnv, harness: safeInput.harness || null });
+    } catch { /* best-effort; emit 0 stdout bytes */ }
     const oneLevel = cmd.level || (actBefore.active ? actBefore.level : defLvl);
     _act.writePersonaSessionState('storyteller', sessionId, { oneShot: true, oneShotLevel: oneLevel }, safeEnv, sDir);
     const fullCtx = _buildActivationFullContext(safeInput, safeEnv, ensembleInfo, oneLevel);
@@ -504,6 +508,9 @@ function _handleActivatedPrompt(input, env = process.env) {
     return 'STORYTELLER MODE OFF for this session (returned to standby). Confirm in one short line.';
   }
   if (cmd === 'on' || cmd === 'lite' || cmd === 'full' || cmd === 'paranoid') {
+    try {
+      maybeSpawnBackgroundUpdateCheck({ env: safeEnv, harness: safeInput.harness || null });
+    } catch { /* best-effort; emit 0 stdout bytes */ }
     const curLvl = actBefore.active ? actBefore.level : defLvl;
     const next = cmd === 'on' ? curLvl : cmd;
     _act.writePersonaSessionState('storyteller', sessionId, { enabled: true, level: next, oneShot: false }, safeEnv, sDir);

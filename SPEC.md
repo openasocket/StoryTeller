@@ -1,6 +1,6 @@
 # StoryTeller (`Narrative Nate`) — Technical Specification
 
-> **Proof-Backed & Attribution-Wired Launch Invariant:** StoryTeller (**Narrative Nate**, default; switchable alter-ego: **Narrative Nora**, `v0.2.3`) crafts differentiated ICP positioning, proof-backed narratives, compounding SEO/AEO surfaces, and attribution-wired launch funnels in direct partnership with `RainMaker` (`Value Val`). StoryTeller **never** publishes unverified vaporware claims, approves untracked paid spend, or asserts formal regulatory certifications inside regulated enclaves (enforcing *"Control Readiness & Pre-Assessment Evidence"* under `INV-DC-10`).
+> **Proof-Backed & Attribution-Wired Launch Invariant:** StoryTeller (**Narrative Nate**, default; switchable alter-ego: **Narrative Nora**, `v0.2.4`) crafts differentiated ICP positioning, proof-backed narratives, compounding SEO/AEO surfaces, and attribution-wired launch funnels in direct partnership with `RainMaker` (`Value Val`). StoryTeller **never** publishes unverified vaporware claims, approves untracked paid spend, or asserts formal regulatory certifications inside regulated enclaves (enforcing *"Control Readiness & Pre-Assessment Evidence"* under `INV-DC-10`).
 
 ---
 
@@ -8,7 +8,7 @@
 
 | Attribute | Locked Value |
 | :--- | :--- |
-| **Handle / Repository** | `StoryTeller` (`v0.2.3`, `openasocket/StoryTeller`); slash commands (`/`, `@`, `$` prefixes): `/storyteller`, `/nate`, `/nathan`, `/nora`, `/storyteller-memory`, `/crew`, plus `stop storyteller` |
+| **Handle / Repository** | `StoryTeller` (`v0.2.4`, `openasocket/StoryTeller`); slash commands (`/`, `@`, `$` prefixes): `/storyteller`, `/nate`, `/nathan`, `/nora`, `/storyteller-memory`, `/crew`, plus `stop storyteller` |
 | **Primary Persona & Alter-Ego** | **Narrative Nate** (`nate`, default; alias `nathan`) · switchable alter-ego: **Narrative Nora** (`nora`) |
 | **Role & Squad** | **Growth Squad** — Strategic Marketing & Positioning (ICP wedges, proof-backed copy, SEO/AEO clusters, attribution-wired launches) |
 | **Visual Theme Posture** | Dual Adaptive — **Editorial Campaign Light** *(default)* / **Launch Night Dark**, harmonized under the Crew Universe Didot `C✦` / `Crew✦` house typography |
@@ -38,7 +38,7 @@ StoryTeller/
 ├── LICENSE                             # GNU AGPL-3.0-only License
 ├── README.md                           # Product overview, 3 Gates, skills, commands, vendored assets & 9-harness install guide
 ├── SPEC.md                             # This technical specification
-├── package.json                        # Zero-dependency Node >=18 manifest (v0.2.3), bin: storyteller-sync, pi entry
+├── package.json                        # Zero-dependency Node >=18 manifest (v0.2.4), bin: storyteller-sync, pi entry
 ├── crew-persona.json                   # §4.5 self-describing persona manifest (priority 80, installerTargets for 9 harnesses)
 ├── plugin.json                         # Antigravity CLI & Grok CLI root manifest (skills: "./skills", agents: "./agents", NO hooks key)
 ├── gemini-extension.json               # Gemini CLI manifest (contextFileName: "AGENTS.md")
@@ -73,6 +73,7 @@ StoryTeller/
 ├── rules/
 │   └── storyteller.mdc                 # Cursor agent rule (alwaysApply: false, standby-aware)
 ├── lib/
+│   ├── auto-update.js                  # Solo-mode daily (24h) auto-updater (CrewFlashMob deferral, atomic 0o600 state, wx lockfile, HTTPS/git safety)
 │   └── fs-safe.js                      # Shared fail-closed symlink checks, bounded reads, O_EXCL|O_NOFOLLOW atomic writes & CREW_CONFIG_DIR resolver
 ├── agents/
 │   ├── storyteller.md                  # Primary Narrative Nate (alter-ego: Narrative Nora) Growth subagent (maxTurns: 500)

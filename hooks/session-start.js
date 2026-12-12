@@ -20,9 +20,16 @@ const {
 } = require('./lib');
 const { readLedger, formatLedgerContext } = require('./ledger');
 const { selectMemoryForTurn } = require('./memory');
+const { maybeSpawnBackgroundUpdateCheck } = require('../lib/auto-update');
 
 (async () => {
   const input = await readInput();
+  try {
+    maybeSpawnBackgroundUpdateCheck({
+      env: process.env,
+      harness: (input && input.harness) || null,
+    });
+  } catch { /* best-effort; emit 0 stdout bytes */ }
   const _sid = input.session_id || input.sessionId || '';
   const _cwd0 = input.cwd || process.cwd();
   const _sDir = typeof stateDir === 'function' ? stateDir(process.env) : null;
