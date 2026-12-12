@@ -1715,3 +1715,106 @@ test('Narrative Nate (nate) is the primary name, default persona, and default he
     assert.ok(fs.existsSync(path.join(ROOT, rel)), `Expected portrait asset to exist: ${rel}`);
   }
 });
+
+test('all agents/*.md turn caps align with CrewFlashMob v0.8.8 floors (hardMax=500) and docs/skills contain zero soft tool-call caps', () => {
+  const CREW_FLASHMOB_HARD_MAX = 500;
+  const READ_ONLY_VERIFIER_FLOOR = 350;
+
+  const agentsDir = path.join(ROOT, 'agents');
+  const agentFiles = fs
+    .readdirSync(agentsDir, { withFileTypes: true })
+    .filter((ent) => ent.isFile() && ent.name.endsWith('.md'))
+    .map((ent) => ent.name)
+    .sort();
+
+  assert.ok(agentFiles.length >= 2, `Expected at least 2 agent definitions in agents/, found ${agentFiles.length}`);
+
+  const discoveredCaps = new Map();
+
+  for (const fileName of agentFiles) {
+    const rel = `agents/${fileName}`;
+    const raw = readText(rel);
+    const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+    assert.ok(fmMatch, `${rel} must start with YAML frontmatter`);
+    const fm = fmMatch[1];
+
+    const capMatches = [...fm.matchAll(/^(?:maxTurns|max_turns)\s*:\s*(\d+)\s*$/gm)];
+    assert.equal(
+      capMatches.length,
+      1,
+      `${rel} must declare exactly one numeric maxTurns/max_turns frontmatter field (found ${capMatches.length})`
+    );
+    const cap = Number(capMatches[0][1]);
+    assert.ok(Number.isInteger(cap), `${rel} turn cap must be an integer`);
+
+    const isReadOnlyVerifier =
+      /^permissionMode\s*:\s*plan\s*$/m.test(fm) && !/auditor/i.test(fileName);
+    const requiredFloor = isReadOnlyVerifier ? READ_ONLY_VERIFIER_FLOOR : CREW_FLASHMOB_HARD_MAX;
+
+    assert.ok(
+      cap >= requiredFloor,
+      `${rel} turn cap (${cap}) must be >= CrewFlashMob v0.8.8 floor (${requiredFloor})`
+    );
+    discoveredCaps.set(fileName, cap);
+  }
+
+  assert.ok(
+    discoveredCaps.get('storyteller.md') >= CREW_FLASHMOB_HARD_MAX,
+    'agents/storyteller.md must have maxTurns >= 500'
+  );
+  assert.ok(
+    discoveredCaps.get('storyteller-auditor.md') >= CREW_FLASHMOB_HARD_MAX,
+    'agents/storyteller-auditor.md must have maxTurns >= 500'
+  );
+
+  // README.md and SPEC.md must stay in lockstep with agent frontmatter and never cite stale low turn caps
+  const docTurnCapRe = /\b(?:maxTurns|max_turns)\s*:\s*(\d+)\b/g;
+  for (const docRel of ['README.md', 'SPEC.md']) {
+    const docRaw = readText(docRel);
+    const matches = [...docRaw.matchAll(docTurnCapRe)];
+    assert.ok(matches.length >= 2, `${docRel} must document agent maxTurns values`);
+    for (const m of matches) {
+      const value = Number(m[1]);
+      assert.ok(
+        value >= READ_ONLY_VERIFIER_FLOOR,
+        `${docRel} references stale low turn cap "${m[0]}" (must be >= ${READ_ONLY_VERIFIER_FLOOR})`
+      );
+    }
+    assert.ok(
+      docRaw.includes(`maxTurns: ${discoveredCaps.get('storyteller.md')}`),
+      `${docRel} must reflect storyteller.md maxTurns (${discoveredCaps.get('storyteller.md')})`
+    );
+    assert.ok(
+      docRaw.includes(`maxTurns: ${discoveredCaps.get('storyteller-auditor.md')}`),
+      `${docRel} must reflect storyteller-auditor.md maxTurns (${discoveredCaps.get('storyteller-auditor.md')})`
+    );
+  }
+
+  // Zero soft tool-call caps in agent briefs, skills, rules, or core instructions
+  const softToolCapRe =
+    /\b(?:at most|no more than|maximum(?: of)?|max(?:imum)?|<=|up to|limit(?:ed)? to)\s+\d+\s+(?:tool\s+calls?|turns?)\b/i;
+
+  const skillDirs = fs
+    .readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true })
+    .filter((ent) => ent.isDirectory())
+    .map((ent) => `skills/${ent.name}/SKILL.md`)
+    .sort();
+
+  const briefFiles = [
+    ...agentFiles.map((f) => `agents/${f}`),
+    ...skillDirs,
+    'AGENTS.md',
+    'rules/storyteller.mdc',
+    '.github/copilot-instructions.md',
+  ];
+
+  for (const rel of briefFiles) {
+    const raw = readText(rel);
+    const hit = raw.match(softToolCapRe);
+    assert.equal(
+      hit,
+      null,
+      `${rel} must not contain soft tool-call or turn caps (found "${hit && hit[0]}")`
+    );
+  }
+});

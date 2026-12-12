@@ -8,7 +8,7 @@ description: >
   attribution-wired launch funnels, and enforces the Differentiated,
   Proof-Backed (including INV-DC-10 Copy Lock), and Attribution-Wired gates.
 disallowedTools: Agent, Task, TeamCreate
-maxTurns: 30
+maxTurns: 500
 ---
 
 # StoryTeller Subagent (`Narrative Nate`)
