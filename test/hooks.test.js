@@ -1110,7 +1110,7 @@ test('hooks/guard.js hostile regression suite blocks ALL 5 RT-GATE validation ve
   }
 });
 
-test('hooks/session-start.js empty-workspace output stays strictly <= 1,100 estimated tokens (bytes / 4 <= 1100)', (t) => {
+test('hooks/session-start.js empty-workspace output stays strictly <= 1,220 estimated tokens (bytes / 4 <= 1220; 1100 base + 120 Micro-Spark)', (t) => {
   const home = makeTempDir(t, 'st-empty-home-');
   const emptyRepo = makeTempDir(t, 'st-empty-repo-');
   const env = makeIsolatedEnv(home);
@@ -1125,15 +1125,15 @@ test('hooks/session-start.js empty-workspace output stays strictly <= 1,100 esti
   const stdoutBytes = Buffer.byteLength(res.stdout, 'utf8');
   const estimatedStdoutTokens = stdoutBytes / 4;
   assert.ok(
-    estimatedStdoutTokens <= 1100,
-    `Empty-workspace session-start.js stdout exceeded 1,100 estimated tokens: ${stdoutBytes} bytes (${estimatedStdoutTokens.toFixed(1)} tok)`
+    estimatedStdoutTokens <= 1220,
+    `Empty-workspace session-start.js stdout exceeded 1,220 estimated tokens: ${stdoutBytes} bytes (${estimatedStdoutTokens.toFixed(1)} tok)`
   );
 
   const parsed = JSON.parse(res.stdout);
   assert.equal(parsed.hookSpecificOutput.hookEventName, 'SessionStart');
   const ctx = parsed.hookSpecificOutput.additionalContext;
   assert.ok(ctx.includes('STORYTELLER MODE ACTIVE'));
-  assert.ok(Buffer.byteLength(ctx, 'utf8') / 4 <= 1100, 'additionalContext must stay <= 1,100 estimated tokens');
+  assert.ok(Buffer.byteLength(ctx, 'utf8') / 4 <= 1220, 'additionalContext must stay <= 1,220 estimated tokens');
 });
 
 // ---------------------------------------------------------------------------

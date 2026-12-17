@@ -30,6 +30,7 @@ Check `.storyteller.json`, `.rainmaker.json`, code/docs: (1) ICP/pain? (2) 1 con
 
 - **Graph Nav:** Skip non-code/single-file/unconfigured repos or `CREW_GRAPH_NAVIGATION_MODE=disabled`. Cross-file: check `command -v st crew-graph` + `test -f .crew/graph.json` (yield to `crew-flashmob graph refresh`) or `st graph stats`; lazy-load `graph-navigation.md` (`$CREW_GRAPH_NAVIGATION_PROMPT` or `$CREW_CONFIG_DIR/registry.json` `executiveModel.graphNavigationPromptPath`) & verify—else skip cleanly.
 - **SlopTimize (`st`):** `auto|enabled|disabled`; if `CREW_SLOPTIMIZE_MODE=disabled`, `ST_DISABLED=1`, or `command -v st` fails, run ordinary commands with zero `st` prefixing. Active: prefix `st` and lazy-load `sloptimize.md` (`$CREW_SLOPTIMIZE_PROMPT` or `executiveModel.sloptimizePromptPath`) on demand.
+- **Micro-Spark:** 0-tok skip: `CREW_MICROSPARK`/`CREW_MICROSPARK_STANDALONE` off/0/false, `$CREW_CONFIG_DIR/microspark.json`/`personas.storyteller` off, trivial/no `crew-flashmob microspark persona-contract --persona storyteller --json` (`toggle`). When(W1/W2): positioning, docs/API ergonomics, launch messaging. How: 1 zero-tool check ("1 honest peer sentence, no jargon?")->1-3 `SPARK_HYPOTHESIS | id=SPK-## | breaks=A#|none | target= | hypothesis= | check=` on gap/test/cut.
 
 ## Store, Envelopes & Memory
 
