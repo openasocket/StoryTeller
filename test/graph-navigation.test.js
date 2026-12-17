@@ -297,69 +297,6 @@ test('committed persona instructions and runtime files contain zero eager full-g
   );
 });
 
-test('primary persona skill and AGENTS.md include a zero-bloat standalone Micro-Spark hook (<= 480 B) covering gate, when, and how', () => {
-  const agentsRaw = readText('AGENTS.md');
-  const skillRaw = readText('skills/storyteller/SKILL.md');
-  const sectionLines = extractGraphNavSection(agentsRaw);
-
-  assert.ok(
-    sectionLines.length <= 4,
-    `Graph Navigation section must remain <= 4 non-empty lines with Micro-Spark bullet (got ${sectionLines.length})`
-  );
-
-  const microSparkLine = sectionLines.find((line) => /^\-\s+\*\*Micro-Spark:\*\*/.test(line));
-  assert.ok(microSparkLine, 'AGENTS.md must include a "- **Micro-Spark:**" bullet beside Graph Nav & SlopTimize');
-  assert.ok(
-    skillRaw.includes(microSparkLine),
-    'skills/storyteller/SKILL.md must include the exact Micro-Spark bullet from AGENTS.md'
-  );
-
-  const bulletBytesWithNewline = Buffer.byteLength(`${microSparkLine}\n`, 'utf8');
-  assert.ok(
-    bulletBytesWithNewline <= 480,
-    `Micro-Spark hook must stay <= 480 UTF-8 bytes including newline (got ${bulletBytesWithNewline} bytes)`
-  );
-
-  // 1. Gate & zero-bloat skip
-  assert.ok(microSparkLine.includes('CREW_MICROSPARK'), 'Micro-Spark hook must reference CREW_MICROSPARK');
-  assert.ok(
-    microSparkLine.includes('CREW_MICROSPARK_STANDALONE'),
-    'Micro-Spark hook must reference CREW_MICROSPARK_STANDALONE'
-  );
-  assert.ok(
-    microSparkLine.includes('$CREW_CONFIG_DIR/microspark.json'),
-    'Micro-Spark hook must reference $CREW_CONFIG_DIR/microspark.json'
-  );
-  assert.ok(
-    microSparkLine.includes('personas.storyteller'),
-    'Micro-Spark hook must reference personas.storyteller override'
-  );
-  assert.ok(
-    microSparkLine.includes('crew-flashmob microspark persona-contract --persona storyteller --json'),
-    'Micro-Spark hook must reference the standalone persona-contract CLI check'
-  );
-  assert.match(microSparkLine, /0-tok skip/i, 'Micro-Spark hook must declare 0-token skip');
-  assert.match(microSparkLine, /trivial/i, 'Micro-Spark hook must skip on trivial edits');
-  assert.ok(microSparkLine.includes('toggle'), 'Micro-Spark hook must expose toggle');
-
-  // 2. When to use (StoryTeller standalone triggers & Wave 1/2)
-  assert.match(microSparkLine, /W1\/W2/, 'Micro-Spark hook must note Wave 1 & Wave 2 eligibility');
-  assert.match(microSparkLine, /positioning/i, 'Micro-Spark hook must cover product positioning');
-  assert.ok(
-    microSparkLine.includes('docs/API ergonomics'),
-    'Micro-Spark hook must cover docs/API ergonomics'
-  );
-  assert.match(microSparkLine, /launch messaging/i, 'Micro-Spark hook must cover launch messaging');
-
-  // 3. How to use (zero-tool first-principles lens & SPARK_HYPOTHESIS wire format)
-  assert.match(microSparkLine, /zero-tool check/i, 'Micro-Spark hook must enforce one zero-tool check');
-  assert.match(microSparkLine, /honest peer sentence/i, 'Micro-Spark hook must encode StoryTeller peer-explanation lens');
-  assert.ok(
-    microSparkLine.includes('SPARK_HYPOTHESIS | id=SPK-## | breaks=A#|none | target= | hypothesis= | check='),
-    'Micro-Spark hook must specify the canonical SPARK_HYPOTHESIS wire format'
-  );
-});
-
 test('.gitignore protects /.crew/graph.json, /.propellerhead-graph/, /rustygraphify-out/, and .sloptimize/', (t) => {
   const gitignoreRaw = readText('.gitignore');
   const entries = gitignoreRaw

@@ -21,9 +21,9 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/version-v0.2.4%20%C2%B7%20AGPL--3.0-111827?style=flat-square&labelColor=1f2937" alt="Version v0.2.4 · AGPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/version-v0.2.5%20%C2%B7%20AGPL--3.0-111827?style=flat-square&labelColor=1f2937" alt="Version v0.2.5 · AGPL-3.0"></a>
   <a href="INSTALL.md"><img src="https://img.shields.io/badge/harnesses-9%20supported-1d4ed8?style=flat-square&labelColor=111827" alt="9 harnesses supported"></a>
-  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-155%20passing-0f766e?style=flat-square&labelColor=111827" alt="155 tests passing"></a>
+  <a href="#verification-testing--safety-guarantees"><img src="https://img.shields.io/badge/tests-160%20passing-0f766e?style=flat-square&labelColor=111827" alt="160 tests passing"></a>
   <a href="AGENTS.md"><img src="https://img.shields.io/badge/gates-Differentiated%20%C2%B7%20Proof--Backed%20%C2%B7%20Attribution--Wired-b45309?style=flat-square&labelColor=111827" alt="Gates: Differentiated · Proof-Backed · Attribution-Wired"></a>
   <a href="CREW_PROTOCOL.md"><img src="https://img.shields.io/badge/memory-3--Tier%20%C2%B7%20Compartment%20Wall%20%C2%B7%20Anti--Poisoning-4338ca?style=flat-square&labelColor=111827" alt="3-Tier Memory · Compartment Wall · Anti-Poisoning"></a>
 </p>
@@ -273,7 +273,7 @@ Attribution signal: install_all_completed wired via utm_campaign=storyteller_v01
 node scripts/install-all.js --dry-run --json
 ```
 
-Emits a structured JSON sync report without writing to disk—containing `version` (`"0.2.4"`), `platform`, `dryRun: true`, `mirrorSkills`, `autoPullResult`, `selectedHarnesses`, `antigravityMode` (`"skills"` by default), per-harness `results` across all 9 harnesses, `registry` (`crew-persona.json` §4.5 validation), and resolved `tooling` policy (`sloptimize` and `graphNavigation`).
+Emits a structured JSON sync report without writing to disk—containing `version` (`"0.2.5"`), `platform`, `dryRun: true`, `mirrorSkills`, `autoPullResult`, `selectedHarnesses`, `antigravityMode` (`"skills"` by default), per-harness `results` across all 9 harnesses, `registry` (`crew-persona.json` §4.5 validation), and resolved `tooling` policy (`sloptimize` and `graphNavigation`).
 
 ---
 
@@ -283,7 +283,7 @@ Emits a structured JSON sync report without writing to disk—containing `versio
 npm test   # runs: node --test test/*.test.js
 ```
 
-**155 tests passing across 16 zero-dependency `node:test` suites:**
+**160 tests passing across 17 zero-dependency `node:test` suites:**
 - [`test/activation.test.js`](./test/activation.test.js) — Silent standby default, one-shot `/storyteller <prompt>`, session toggles, `/crew` lazy relevance-gated activation, `disable-model-invocation: true`
 - [`test/antigravity-mode.test.js`](./test/antigravity-mode.test.js) — Reversible `1x` skills ↔ `4x` agents round-trip, manifest `"agents"` stripping/restoration, symlink & oversized-file fail-closed guards
 - [`test/assets-xml.test.js`](./test/assets-xml.test.js) — Strict XML validation of all 21 `assets/*.svg` files, 512×512 serrated tax-stamp seal PNG/SVG parity & transparency checks, XML escaping, safe target symlink guards
@@ -297,6 +297,7 @@ npm test   # runs: node --test test/*.test.js
 - [`test/hooks.test.js`](./test/hooks.test.js) — Ledger censorship, all 3 wire envelopes, slash commands, RT-GATE-01 multi-view de-obfuscation, `EL-01` symlink & `ln`-source closure, `EL-04` full-level generic secret & unsafe-shell blocks, dynamic §4.5 sibling stores, Codex `apply_patch` & Grok tools
 - [`test/install-tools.test.js`](./test/install-tools.test.js) — Cross-platform `scripts/install-tools.js` (`darwin`/`linux`/`win32`, `--check`, `--dry-run`, `--no-sudo`, Windows `.cmd` safe shims) and `engine/cli-runner.js` bounded execution, `--enclave` remote blocks, and Chrome safety flags
 - [`test/memory.test.js`](./test/memory.test.js) — `$CREW_CONFIG_DIR` commercial & regulated enclave layouts, `< 4096`-byte LF-only JSONL caps, Compliance Compartment Wall, Anti-Memory-Poisoning Gate, anti-rut decay, GRPO `[-10, 10]`, Memory Inspector verbs
+- [`test/microspark.test.js`](./test/microspark.test.js) — Standalone zero-bloat Micro-Spark regression checks: env/config skip gates (`CREW_MICROSPARK`, `CREW_MICROSPARK_STANDALONE`, `microspark.json`) & 0-byte standby hooks, StoryTeller W1/W2 triggers, `SPARK_HYPOTHESIS |` wire format & toggle command, `SKILL.md` byte budget, `disable-model-invocation: true`, and `description <= 140` B
 - [`test/portable.test.js`](./test/portable.test.js) — 9-harness layout, ESM Pi/OpenCode extensions, asset headers, `AGENTS.md`/`SKILL.md` byte-identity, `crew-persona.json` `"tooling"` validation & drop-in stripping, RT-GATE-10 Windows `.cmd` shim containment, hardened TOML mergers, cache & standalone skill pruning
 - [`test/redos-runaway.test.js`](./test/redos-runaway.test.js) — Adversarial ReDoS, runaway & recursion regressions across hooks, engines, connectors, `lib/fs-safe.js`, and installer scripts (bounded linear scanners, circular/depth/node caps, binary-search JSON truncation, `(dev, ino)` cycle & depth/entry guardrails)
 - [`test/value-validation.test.js`](./test/value-validation.test.js) — Tier 3 value benchmarks: 50-sentence claim-parity recall/FPR, NIST readability calibration, and 10-landing-page corpus catch rate, compression, and p95 latency
@@ -310,7 +311,7 @@ npm test   # runs: node --test test/*.test.js
 - **Solo-Mode Daily Auto-Update ([`lib/auto-update.js`](./lib/auto-update.js)):** Zero-token 24-hour solo updater (`$CREW_CONFIG_DIR/auto-update/storyteller.json`, `0o600`, exclusive `wx` lockfile with 5m stale guard) that defers cleanly to CrewFlashMob's 8h updater (`deferred_to_flashmob`) when installed, hard-blocks under `CREW_APP=1` / `CREW_ENCLAVE=1` / `CREW_NO_NETWORK=1`, preserves dirty local git worktrees, and emits `0` extra stdout bytes from hooks.
 - **Shell-Free Hardened Installer ([`scripts/install-all.js`](./scripts/install-all.js)):** `shell: false` unconditionally, RT-GATE-10 Windows `.cmd`/`.bat` shim resolution to verified directory-contained Node entrypoints via `process.execPath` (rejecting `.ps1`/`.vbs`/`.js`/`.jse`/`.wsf`/`.wsh`/`.hta`), comment/multiline-safe TOML mergers, and per-harness error isolation.
 
-*Archive note: [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](./.maestro/playbooks/2026-11-23-StoryTeller-Build/) preserves the completed v0.1.0 bootstrap build playbooks archive; [`SPEC.md`](./SPEC.md) and [`CREW_PROTOCOL.md`](./CREW_PROTOCOL.md) document the current v0.2.4 architecture.*
+*Archive note: [`.maestro/playbooks/2026-11-23-StoryTeller-Build/`](./.maestro/playbooks/2026-11-23-StoryTeller-Build/) preserves the completed v0.1.0 bootstrap build playbooks archive; [`SPEC.md`](./SPEC.md) and [`CREW_PROTOCOL.md`](./CREW_PROTOCOL.md) document the current v0.2.5 architecture.*
 
 ---
 
